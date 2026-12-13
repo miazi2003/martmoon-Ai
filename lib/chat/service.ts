@@ -11,26 +11,34 @@ export type ChatInput = { apiKey: string | null; websiteId: string; question: st
 export type ChatResult = { conversationId: string; answer: string; sources: string[]; model: string; provider: string };
 
 export async function answerWebsiteQuestion(input: ChatInput): Promise<ChatResult> {
-  const question = input.question.trim();
-  if (!question || question.length > 2_000) throw new Error("Question must be between 1 and 2000 characters");
   const key = await authenticateApiKey(input.apiKey);
   if (!key || key.websiteId !== input.websiteId) throw new Error("Unauthorized");
+  return answerForTenant(key.userId, input.websiteId, input.question, input.conversationId);
+}
 
-  let conversationId = input.conversationId;
+export async function answerWebsiteQuestionForTenant(userId: string, websiteId: string, questionInput: string, conversationId?: string): Promise<ChatResult> {
+  return answerForTenant(userId, websiteId, questionInput, conversationId);
+}
+
+async function answerForTenant(userId: string, websiteId: string, questionInput: string, existingConversationId?: string): Promise<ChatResult> {
+  const question = questionInput.trim();
+  if (!question || question.length > 2_000) throw new Error("Question must be between 1 and 2000 characters");
+
+  let conversationId = existingConversationId;
   let history: ChatMessage[] = [];
   if (conversationId) {
     const conversation = await prisma.conversation.findFirst({
-      where: { id: conversationId, websiteId: input.websiteId, userId: key.userId },
+      where: { id: conversationId, websiteId, userId },
       include: { messages: { orderBy: { createdAt: "asc" }, take: 12 } },
     });
     if (!conversation) throw new Error("Conversation not found");
     history = conversation.messages.map((message) => ({ role: message.role.toLowerCase() as ChatMessage["role"], content: message.content }));
   } else {
-    const conversation = await prisma.conversation.create({ data: { websiteId: input.websiteId, userId: key.userId, sessionId: crypto.randomUUID() } });
+    const conversation = await prisma.conversation.create({ data: { websiteId, userId, sessionId: crypto.randomUUID() } });
     conversationId = conversation.id;
   }
 
-  const chunks = await retrieveRelevantChunks(key.userId, input.websiteId, question);
+  const chunks = await retrieveRelevantChunks(userId, websiteId, question);
   const context = buildRetrievedContext(chunks);
   const sources = [...new Set(chunks.map((chunk) => chunk.sourceUrl))];
   const system = [
