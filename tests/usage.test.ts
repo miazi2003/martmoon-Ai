@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import { buildUsageScopeKey, usagePeriodStarts } from "../lib/usage/service";
 import { generateApiKey } from "../lib/security/generate-api-key";
 import { createHash } from "node:crypto";
@@ -36,5 +37,11 @@ describe("usage and API key foundations", () => {
     const periods = usagePeriodStarts(new Date("2026-01-31T23:59:59.999Z"));
     expect(periods[0].start.toISOString()).toBe("2026-01-31T00:00:00.000Z");
     expect(periods[1].start.toISOString()).toBe("2026-01-01T00:00:00.000Z");
+  });
+  it("casts nullable token parameters in finalization SQL", () => {
+    const source = readFileSync("lib/usage/service.ts", "utf8");
+    expect(source).toContain("CAST(${result.inputTokens ?? null} AS INTEGER)");
+    expect(source).toContain("CAST(${result.outputTokens ?? null} AS INTEGER)");
+    expect(source).toContain("CAST(${totalTokens} AS INTEGER)");
   });
 });

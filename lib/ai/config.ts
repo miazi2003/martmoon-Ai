@@ -24,7 +24,7 @@ export function getChatProviderName(): AIChatProviderName {
 export function getGeminiConfig() {
   return {
     apiKey: required("GOOGLE_API_KEY"),
-    model: process.env.AI_CHAT_MODEL?.trim() || "gemini-2.5-flash",
+    model: process.env.AI_CHAT_MODEL?.trim() || "gemini-3.5-flash-lite",
   };
 }
 

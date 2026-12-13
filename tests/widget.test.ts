@@ -3,8 +3,21 @@ import { createWidgetToken, verifyWidgetToken } from "../lib/widget/token";
 import { originAllowed } from "../lib/widget/origin";
 import { allowWidgetRequest } from "../lib/widget/rate-limit";
 import { sameOriginMutation } from "../lib/security/same-origin";
+import { GET as getWidgetScript } from "../app/widget.js/route";
 
 describe("widget security", () => {
+  it("omits conversationId initially and includes it for later messages", async () => {
+    const response = await getWidgetScript();
+    const script = await response.text();
+
+    expect(script).toContain(
+      "body:JSON.stringify({question:q,...(cid?{conversationId:cid}: {})})",
+    );
+    expect(script).not.toContain(
+      "body:JSON.stringify({question:q,conversationId:cid})",
+    );
+  });
+
   it("signs tokens to a website and rejects tampering or wrong scope", () => {
     process.env.WIDGET_TOKEN_SECRET =
       "widget-test-secret-with-at-least-32-characters";

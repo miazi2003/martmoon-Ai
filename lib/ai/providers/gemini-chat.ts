@@ -1,6 +1,6 @@
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { getGeminiConfig } from "../config";
-import { AIProviderError } from "../errors";
+import { AIProviderError, classifyProviderError } from "../errors";
 import type { ChatProvider, ChatRequest, ChatResponse } from "../types";
 
 export class GeminiChatProvider implements ChatProvider {
@@ -36,11 +36,13 @@ export class GeminiChatProvider implements ChatProvider {
       return { content, model: this.model, provider: this.name };
     } catch (error) {
       if (error instanceof AIProviderError) throw error;
+      const details = classifyProviderError(error);
       throw new AIProviderError(
         "Gemini chat request failed",
         this.name,
-        undefined,
+        details.httpStatus,
         { cause: error },
+        { providerCode: details.providerCode, providerStatus: details.providerStatus },
       );
     }
   }

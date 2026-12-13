@@ -1,6 +1,7 @@
 import { Prisma } from "../../generated/prisma/client";
 import { FreeLLMAPIEmbeddingProvider } from "../ai/embeddings/freellmapi";
 import { prisma } from "../db";
+import { logChatDiagnostic } from "../observability/diagnostics";
 
 const EMBEDDING_MODEL = "gemini-embedding-001";
 const EMBEDDING_DIMENSIONS = 3072;
@@ -8,7 +9,11 @@ const DEFAULT_TOP_K = 5;
 const MAX_TOP_K = 20;
 const DEFAULT_THRESHOLD = 0.2;
 
-export type RetrievalOptions = { topK?: number; similarityThreshold?: number };
+export type RetrievalOptions = {
+  topK?: number;
+  similarityThreshold?: number;
+  requestId?: string;
+};
 export type RetrievedChunk = {
   id: string;
   content: string;
@@ -49,14 +54,25 @@ export async function retrieveRelevantChunks(
   const embeddingProvider = new FreeLLMAPIEmbeddingProvider();
   if (embeddingProvider.model !== EMBEDDING_MODEL)
     throw new Error("Embedding model mismatch");
-  const embedding = await embeddingProvider.embed(normalizedQuery);
+  let embedding;
+  try {
+    embedding = await embeddingProvider.embed(normalizedQuery);
+  } catch (error) {
+    if (options.requestId)
+      logChatDiagnostic("query_embedding", options.requestId, error, {
+        provider: embeddingProvider.name,
+        model: embeddingProvider.model,
+      });
+    throw error;
+  }
   if (
     embedding.model !== EMBEDDING_MODEL ||
     embedding.vector.length !== EMBEDDING_DIMENSIONS
   )
     throw new Error("Embedding model or dimension mismatch");
   const vector = `[${embedding.vector.join(",")}]`;
-  return prisma.$queryRaw<RetrievedChunk[]>(Prisma.sql`
+  try {
+    return await prisma.$queryRaw<RetrievedChunk[]>(Prisma.sql`
     SELECT "id", "content", "sourceUrl", "title", "metadata",
            1 - ("embedding" <=> ${vector}::vector) AS "similarity"
     FROM "Document"
@@ -65,7 +81,11 @@ export async function retrieveRelevantChunks(
       AND 1 - ("embedding" <=> ${vector}::vector) >= ${similarityThreshold}
     ORDER BY "embedding" <=> ${vector}::vector ASC
     LIMIT ${topK}
-  `);
+    `);
+  } catch (error) {
+    if (options.requestId) logChatDiagnostic("vector_retrieval", options.requestId, error);
+    throw error;
+  }
 }
 
 export function buildRetrievedContext(

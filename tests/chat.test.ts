@@ -172,6 +172,6 @@ describe("website chat service", () => {
         websiteId: "site-a",
         question: "Hi",
       }),
-    ).rejects.toThrow("Chat provider unavailable");
+    ).rejects.toThrow("provider secret details");
   });
 });

@@ -7,6 +7,7 @@ import {
   retrieveRelevantChunks,
 } from "../rag/retrieval";
 import { finalizeUsage, reserveUsage } from "../usage/service";
+import { logChatDiagnostic } from "../observability/diagnostics";
 
 const MAX_ANSWER_CHARACTERS = 8_000;
 const CHAT_TIMEOUT_MS = 30_000;
@@ -70,13 +71,19 @@ async function answerForTenant(
   const requestId =
     options.requestId ||
     `${options.source.toLowerCase()}-${crypto.randomUUID()}`;
-  const reservation = await reserveUsage({
-    requestId,
-    userId,
-    websiteId,
-    apiKeyId: options.apiKeyId,
-    source: options.source,
-  });
+  let reservation;
+  try {
+    reservation = await reserveUsage({
+      requestId,
+      userId,
+      websiteId,
+      apiKeyId: options.apiKeyId,
+      source: options.source,
+    });
+  } catch (error) {
+    logChatDiagnostic("usage_reservation", requestId, error);
+    throw error;
+  }
   if (!reservation.accepted)
     throw new Error(
       reservation.duplicate
@@ -85,24 +92,38 @@ async function answerForTenant(
     );
   let conversationId = existingConversationId;
   let history: ChatMessage[] = [];
+  let responsePersisted = false;
   try {
-    if (conversationId) {
-      const conversation = await prisma.conversation.findFirst({
-        where: { id: conversationId, websiteId, userId },
-        include: { messages: { orderBy: { createdAt: "asc" }, take: 12 } },
-      });
-      if (!conversation) throw new Error("Conversation not found");
-      history = conversation.messages.map((message) => ({
-        role: message.role.toLowerCase() as ChatMessage["role"],
-        content: message.content,
-      }));
-    } else {
-      const conversation = await prisma.conversation.create({
-        data: { websiteId, userId, sessionId: crypto.randomUUID() },
-      });
-      conversationId = conversation.id;
+    try {
+      if (conversationId) {
+        const conversation = await prisma.conversation.findFirst({
+          where: { id: conversationId, websiteId, userId },
+          include: { messages: { orderBy: { createdAt: "asc" }, take: 12 } },
+        });
+        if (!conversation) throw new Error("Conversation not found");
+        history = conversation.messages.map((message) => ({
+          role: message.role.toLowerCase() as ChatMessage["role"],
+          content: message.content,
+        }));
+      } else {
+        const conversation = await prisma.conversation.create({
+          data: { websiteId, userId, sessionId: crypto.randomUUID() },
+        });
+        conversationId = conversation.id;
+      }
+    } catch (error) {
+      logChatDiagnostic("conversation", requestId, error);
+      throw error;
     }
-    const chunks = await retrieveRelevantChunks(userId, websiteId, question);
+    let chunks;
+    try {
+      chunks = await retrieveRelevantChunks(userId, websiteId, question, {
+        requestId,
+      });
+    } catch (error) {
+      logChatDiagnostic("retrieval", requestId, error);
+      throw error;
+    }
     const context = buildRetrievedContext(chunks);
     const sources = [...new Set(chunks.map((chunk) => chunk.sourceUrl))];
     const system = [
@@ -113,11 +134,12 @@ async function answerForTenant(
       "Keep the answer concise and truthful.",
       `Website context:\n${context || "No relevant website context was found."}`,
     ].join("\n\n");
-    const provider = createChatProvider();
+    let provider: ReturnType<typeof createChatProvider> | null = null;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), CHAT_TIMEOUT_MS);
     let response;
     try {
+      provider = createChatProvider();
       response = await provider.complete({
         messages: [
           { role: "system", content: system },
@@ -128,32 +150,47 @@ async function answerForTenant(
         maxTokens: 900,
         signal: controller.signal,
       });
-    } catch {
-      throw new Error("Chat provider unavailable");
+    } catch (error) {
+      logChatDiagnostic("chat_provider", requestId, error, {
+        provider: provider?.name,
+        model: provider?.model,
+      });
+      throw error;
     } finally {
       clearTimeout(timeout);
     }
     const answer = response.content.trim().slice(0, MAX_ANSWER_CHARACTERS);
     if (!answer) throw new Error("Chat provider returned an empty answer");
-    await prisma.message.createMany({
-      data: [
-        { conversationId, role: "USER", content: question },
-        {
-          conversationId,
-          role: "ASSISTANT",
-          content: answer,
-          model: response.model,
-          tokenCount: response.usage?.totalTokens,
-        },
-      ],
-    });
-    await finalizeUsage(requestId, {
-      status: "SUCCESS",
-      provider: response.provider,
-      model: response.model,
-      inputTokens: response.usage?.inputTokens,
-      outputTokens: response.usage?.outputTokens,
-    });
+    try {
+      await prisma.message.createMany({
+        data: [
+          { conversationId, role: "USER", content: question },
+          {
+            conversationId,
+            role: "ASSISTANT",
+            content: answer,
+            model: response.model,
+            tokenCount: response.usage?.totalTokens,
+          },
+        ],
+      });
+      responsePersisted = true;
+    } catch (error) {
+      logChatDiagnostic("message_persistence", requestId, error);
+      throw error;
+    }
+    try {
+      await finalizeUsage(requestId, {
+        status: "SUCCESS",
+        provider: response.provider,
+        model: response.model,
+        inputTokens: response.usage?.inputTokens,
+        outputTokens: response.usage?.outputTokens,
+      });
+    } catch (error) {
+      logChatDiagnostic("usage_finalization", requestId, error);
+      throw error;
+    }
     return {
       conversationId,
       answer,
@@ -162,13 +199,20 @@ async function answerForTenant(
       provider: response.provider,
     };
   } catch (error) {
-    await finalizeUsage(requestId, {
-      status: "FAILED",
-      failureCode:
-        error instanceof Error
-          ? error.message.slice(0, 80)
-          : "processing_failed",
-    });
+    if (!responsePersisted) {
+      try {
+        await finalizeUsage(requestId, {
+          status: "FAILED",
+          failureCode: error instanceof Error ? error.message.slice(0, 80) : "processing_failed",
+        });
+      } catch (finalizationError) {
+        logChatDiagnostic("usage_finalization", requestId, finalizationError);
+      }
+    } else {
+      logChatDiagnostic("usage_finalization", requestId, error, {
+        note: "response persisted; failure finalization skipped",
+      });
+    }
     throw error;
   }
 }

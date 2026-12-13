@@ -173,7 +173,7 @@ export async function finalizeUsage(
       const key = `${event.userId}:${event.websiteId}:${event.apiKeyId || "account"}:${event.source}`;
       for (const current of usagePeriodStarts(event.createdAt))
         await tx.$executeRaw(
-          Prisma.sql`UPDATE "UsageCounter" SET "inputTokens"=CASE WHEN ${result.inputTokens ?? null} IS NULL THEN "inputTokens" ELSE COALESCE("inputTokens",0)+${result.inputTokens ?? null} END,"outputTokens"=CASE WHEN ${result.outputTokens ?? null} IS NULL THEN "outputTokens" ELSE COALESCE("outputTokens",0)+${result.outputTokens ?? null} END,"totalTokens"=CASE WHEN ${totalTokens} IS NULL THEN "totalTokens" ELSE COALESCE("totalTokens",0)+${totalTokens} END,"updatedAt"=NOW() WHERE "userId"=${event.userId} AND "scopeKey"=${key} AND "period"=${current.period} AND "periodStart"=${current.start}`,
+          Prisma.sql`UPDATE "UsageCounter" SET "inputTokens"=CASE WHEN CAST(${result.inputTokens ?? null} AS INTEGER) IS NULL THEN "inputTokens" ELSE COALESCE("inputTokens",0)+CAST(${result.inputTokens ?? null} AS INTEGER) END,"outputTokens"=CASE WHEN CAST(${result.outputTokens ?? null} AS INTEGER) IS NULL THEN "outputTokens" ELSE COALESCE("outputTokens",0)+CAST(${result.outputTokens ?? null} AS INTEGER) END,"totalTokens"=CASE WHEN CAST(${totalTokens} AS INTEGER) IS NULL THEN "totalTokens" ELSE COALESCE("totalTokens",0)+CAST(${totalTokens} AS INTEGER) END,"updatedAt"=NOW() WHERE "userId"=${event.userId} AND "scopeKey"=${key} AND "period"=${current.period} AND "periodStart"=${current.start}`,
         );
     }
     return event;
