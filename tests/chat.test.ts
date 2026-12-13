@@ -12,9 +12,15 @@ vi.mock("../lib/security/api-key", () => ({
 }));
 const retrieve = vi.fn();
 const buildContext = vi.fn();
+const selectContextChunks = vi.fn((chunks: unknown[]) => chunks);
+const getSourceUrls = vi.fn((chunks: { sourceUrl: string }[]) => [
+  ...new Set(chunks.map((chunk) => chunk.sourceUrl)),
+]);
 vi.mock("../lib/rag/retrieval", () => ({
   retrieveRelevantChunks: retrieve,
   buildRetrievedContext: buildContext,
+  selectRetrievedChunksForContext: selectContextChunks,
+  getRetrievedSourceUrls: getSourceUrls,
 }));
 const complete = vi.fn();
 vi.mock("../lib/ai/providers", () => ({
@@ -41,6 +47,8 @@ describe("website chat service", () => {
     authenticate.mockReset();
     retrieve.mockReset();
     buildContext.mockReset();
+    selectContextChunks.mockClear();
+    getSourceUrls.mockClear();
     complete.mockReset();
   });
 

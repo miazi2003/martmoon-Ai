@@ -92,14 +92,39 @@ export function buildRetrievedContext(
   chunks: RetrievedChunk[],
   maxCharacters = 12_000,
 ): string {
+  return selectRetrievedChunksForContext(chunks, maxCharacters)
+    .map((chunk) => `Source: ${chunk.sourceUrl}\n${chunk.content}\n\n`)
+    .join("")
+    .trim();
+}
+
+export function selectRetrievedChunksForContext(
+  chunks: RetrievedChunk[],
+  maxCharacters = 12_000,
+): RetrievedChunk[] {
   if (!Number.isInteger(maxCharacters) || maxCharacters < 1)
     throw new Error("maxCharacters must be a positive integer");
-  return chunks
-    .reduce((context, chunk) => {
-      const entry = `Source: ${chunk.sourceUrl}\n${chunk.content}\n\n`;
-      return context.length + entry.length <= maxCharacters
-        ? context + entry
-        : context;
-    }, "")
-    .trim();
+  let length = 0;
+  return chunks.filter((chunk) => {
+    const entryLength = `Source: ${chunk.sourceUrl}\n${chunk.content}\n\n`.length;
+    if (length + entryLength > maxCharacters) return false;
+    length += entryLength;
+    return true;
+  });
+}
+
+export function getRetrievedSourceUrls(chunks: RetrievedChunk[]): string[] {
+  const sources = new Map<string, string>();
+  for (const chunk of chunks) {
+    try {
+      const url = new URL(chunk.sourceUrl);
+      if (!["http:", "https:"].includes(url.protocol)) continue;
+      url.hash = "";
+      const normalized = url.toString();
+      if (!sources.has(normalized)) sources.set(normalized, normalized);
+    } catch {
+      // Invalid source URLs are not exposed to visitors.
+    }
+  }
+  return [...sources.values()];
 }

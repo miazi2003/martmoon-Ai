@@ -16,8 +16,10 @@ vi.mock("../lib/ai/embeddings/freellmapi", () => ({
 
 const {
   buildRetrievedContext,
+  getRetrievedSourceUrls,
   normalizeRetrievalOptions,
   retrieveRelevantChunks,
+  selectRetrievedChunksForContext,
 } = await import("../lib/rag/retrieval");
 
 describe("RAG retrieval", () => {
@@ -122,5 +124,40 @@ describe("RAG retrieval", () => {
     ]);
     expect(context).toContain("Source: https://example.com");
     expect(context).toContain("hello");
+  });
+
+  it("deduplicates and normalizes sources from context chunks", () => {
+    const chunks = [
+      { id: "1", content: "a", sourceUrl: "https://EXAMPLE.com/page#one", title: null, similarity: 0.9, metadata: null },
+      { id: "2", content: "b", sourceUrl: "https://example.com/page#two", title: null, similarity: 0.8, metadata: null },
+      { id: "3", content: "c", sourceUrl: "https://example.com/other", title: null, similarity: 0.7, metadata: null },
+    ];
+    expect(getRetrievedSourceUrls(chunks)).toEqual([
+      "https://example.com/page",
+      "https://example.com/other",
+    ]);
+  });
+
+  it("excludes chunks that do not fit in the context", () => {
+    const chunks = [
+      { id: "1", content: "relevant", sourceUrl: "https://example.com/used", title: null, similarity: 0.9, metadata: null },
+      { id: "2", content: "irrelevant", sourceUrl: "https://example.com/excluded", title: null, similarity: 0.8, metadata: null },
+    ];
+    const selected = selectRetrievedChunksForContext(chunks, 50);
+    expect(selected.map((chunk) => chunk.sourceUrl)).toEqual([
+      "https://example.com/used",
+    ]);
+    expect(getRetrievedSourceUrls(selected)).toEqual([
+      "https://example.com/used",
+    ]);
+  });
+
+  it("returns no sources for an empty or invalid source list", () => {
+    expect(getRetrievedSourceUrls([])).toEqual([]);
+    expect(
+      getRetrievedSourceUrls([
+        { id: "1", content: "x", sourceUrl: "javascript:alert(1)", title: null, similarity: 0.9, metadata: null },
+      ]),
+    ).toEqual([]);
   });
 });

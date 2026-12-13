@@ -16,6 +16,10 @@ export async function GET() {
       "body:JSON.stringify({question:q,...(cid?{conversationId:cid}: {})})",
     )
     .replace(
+      "if(sources&&sources.length){var z=document.createElement('small');z.textContent='Sources: '+sources.join(', ');e.appendChild(z)}",
+      "",
+    )
+    .replace(
       "}),d=await r.json();",
       "});console.log('[widget] fetch response status',r.status);var d=await r.json();",
     )

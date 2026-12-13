@@ -18,6 +18,14 @@ describe("widget security", () => {
     );
   });
 
+  it("renders assistant answers without source labels or URLs", async () => {
+    const response = await getWidgetScript();
+    const script = await response.text();
+
+    expect(script).not.toContain("Sources:");
+    expect(script).not.toContain("createElement('small')");
+  });
+
   it("signs tokens to a website and rejects tampering or wrong scope", () => {
     process.env.WIDGET_TOKEN_SECRET =
       "widget-test-secret-with-at-least-32-characters";

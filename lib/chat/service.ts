@@ -4,7 +4,9 @@ import { createChatProvider } from "../ai/providers";
 import type { ChatMessage } from "../ai/types";
 import {
   buildRetrievedContext,
+  getRetrievedSourceUrls,
   retrieveRelevantChunks,
+  selectRetrievedChunksForContext,
 } from "../rag/retrieval";
 import { finalizeUsage, reserveUsage } from "../usage/service";
 import { logChatDiagnostic } from "../observability/diagnostics";
@@ -124,8 +126,9 @@ async function answerForTenant(
       logChatDiagnostic("retrieval", requestId, error);
       throw error;
     }
-    const context = buildRetrievedContext(chunks);
-    const sources = [...new Set(chunks.map((chunk) => chunk.sourceUrl))];
+    const contextChunks = selectRetrievedChunksForContext(chunks);
+    const context = buildRetrievedContext(contextChunks);
+    const sources = getRetrievedSourceUrls(contextChunks);
     const system = [
       "You answer questions for a website visitor.",
       "Use only the supplied website context to answer.",
