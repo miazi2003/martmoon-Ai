@@ -4,7 +4,11 @@ const MAX_REQUESTS = 30;
 
 export function allowWidgetRequest(key: string, now = Date.now()): boolean {
   const current = buckets.get(key);
-  if (!current || now - current.started >= WINDOW_MS) { buckets.set(key, { started: now, count: 1 }); return true; }
+  if (!current || now - current.started >= WINDOW_MS) {
+    buckets.set(key, { started: now, count: 1 });
+    return true;
+  }
   if (current.count >= MAX_REQUESTS) return false;
-  current.count += 1; return true;
+  current.count += 1;
+  return true;
 }

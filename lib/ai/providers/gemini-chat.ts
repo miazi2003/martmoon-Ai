@@ -21,14 +21,27 @@ export class GeminiChatProvider implements ChatProvider {
   async complete(request: ChatRequest): Promise<ChatResponse> {
     try {
       const result = await this.client.invoke(
-        request.messages.map((message) => ({ role: message.role, content: message.content })),
+        request.messages.map((message) => ({
+          role: message.role,
+          content: message.content,
+        })),
         request.signal ? { signal: request.signal } : undefined,
       );
-      const content = typeof result.content === "string" ? result.content : result.content.map((part) => typeof part === "string" ? part : "").join("");
+      const content =
+        typeof result.content === "string"
+          ? result.content
+          : result.content
+              .map((part) => (typeof part === "string" ? part : ""))
+              .join("");
       return { content, model: this.model, provider: this.name };
     } catch (error) {
       if (error instanceof AIProviderError) throw error;
-      throw new AIProviderError("Gemini chat request failed", this.name, undefined, { cause: error });
+      throw new AIProviderError(
+        "Gemini chat request failed",
+        this.name,
+        undefined,
+        { cause: error },
+      );
     }
   }
 }
