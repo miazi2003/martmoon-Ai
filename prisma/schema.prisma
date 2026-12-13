@@ -1,0 +1,166 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum WebsiteStatus {
+  ACTIVE
+  PAUSED
+  CRAWLING
+  ERROR
+}
+
+enum CrawlStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+  SYSTEM
+}
+
+model User {
+  id            String         @id @default(cuid())
+  email         String         @unique
+  name          String?
+  passwordHash  String
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  websites      Website[]
+  apiKeys       ApiKey[]
+  conversations Conversation[]
+  usageRecords  UsageRecord[]
+
+  @@index([createdAt])
+}
+
+model Website {
+  id            String         @id @default(cuid())
+  userId        String
+  name          String
+  url           String
+  normalizedUrl String
+  status        WebsiteStatus  @default(ACTIVE)
+  lastCrawledAt DateTime?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  documents     Document[]
+  apiKeys       ApiKey[]
+  crawlJobs     CrawlJob[]
+  conversations Conversation[]
+
+  @@unique([userId, normalizedUrl])
+  @@index([userId, status])
+}
+
+model Document {
+  id          String                 @id @default(cuid())
+  websiteId   String
+  sourceUrl   String
+  title       String?
+  content     String
+  contentHash String
+  chunkIndex  Int                    @default(0)
+  // The concrete vector dimension is added by the custom SQL migration after
+  // the configured embedding provider has been verified.
+  embedding   Unsupported("vector")?
+  metadata    Json?
+  createdAt   DateTime               @default(now())
+  updatedAt   DateTime               @updatedAt
+  website     Website                @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@unique([websiteId, contentHash, chunkIndex])
+  @@index([websiteId, sourceUrl])
+}
+
+model ApiKey {
+  id         String    @id @default(cuid())
+  userId     String
+  websiteId  String?
+  name       String
+  keyHash    String    @unique
+  keyPrefix  String
+  lastUsedAt DateTime?
+  expiresAt  DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  website    Website?  @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([websiteId, revokedAt])
+}
+
+model CrawlJob {
+  id           String      @id @default(cuid())
+  websiteId    String
+  status       CrawlStatus @default(QUEUED)
+  startedAt    DateTime?
+  completedAt  DateTime?
+  pagesFound   Int         @default(0)
+  pagesCrawled Int         @default(0)
+  errorMessage String?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+  website      Website     @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+
+  @@index([websiteId, status])
+  @@index([createdAt])
+}
+
+model Conversation {
+  id        String    @id @default(cuid())
+  userId    String?
+  websiteId String
+  sessionId String
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  user      User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  website   Website   @relation(fields: [websiteId], references: [id], onDelete: Cascade)
+  messages  Message[]
+
+  @@unique([websiteId, sessionId])
+  @@index([userId, createdAt])
+  @@index([websiteId, createdAt])
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String
+  role           MessageRole
+  content        String
+  tokenCount     Int?
+  model          String?
+  createdAt      DateTime     @default(now())
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+}
+
+model UsageRecord {
+  id           String   @id @default(cuid())
+  userId       String
+  websiteId    String?
+  apiKeyId     String?
+  periodStart  DateTime
+  requestCount Int      @default(0)
+  tokenCount   Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, websiteId, apiKeyId, periodStart])
+  @@index([userId, periodStart])
+  @@index([websiteId, periodStart])
+}
