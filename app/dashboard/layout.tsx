@@ -9,5 +9,5 @@ export const instant = false;
 export default async function DashboardLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   await connection();
   const user = await getCurrentUser(); if (!user) redirect("/login");
-  return <div className="dashboard-shell"><aside className="sidebar"><Link href="/dashboard" className="brand">WEB AGENT<span>AI</span></Link><nav><Link href="/dashboard">Overview</Link><Link href="/dashboard/websites">Websites</Link><Link href="/dashboard/conversations">Conversations</Link></nav><div className="sidebar-user"><span>{user.name || user.email}</span><LogoutButton /></div></aside><main className="dashboard-main">{children}</main></div>;
+  return <div className="dashboard-shell"><aside className="sidebar"><Link href="/dashboard" className="brand">WEB AGENT<span>AI</span></Link><nav><Link href="/dashboard">Overview</Link><Link href="/dashboard/websites">Websites</Link><Link href="/dashboard/api-keys">API keys</Link><Link href="/dashboard/usage">Usage</Link><Link href="/dashboard/conversations">Conversations</Link></nav><div className="sidebar-user"><span>{user.name || user.email}</span><LogoutButton /></div></aside><main className="dashboard-main">{children}</main></div>;
 }

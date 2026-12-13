@@ -8,6 +8,7 @@ const retrieve = vi.fn(); const buildContext = vi.fn();
 vi.mock("../lib/rag/retrieval", () => ({ retrieveRelevantChunks: retrieve, buildRetrievedContext: buildContext }));
 const complete = vi.fn();
 vi.mock("../lib/ai/providers", () => ({ createChatProvider: () => ({ complete }) }));
+vi.mock("../lib/usage/service", () => ({ reserveUsage: vi.fn().mockResolvedValue({ accepted: true, duplicate: false, status: "RESERVED" }), finalizeUsage: vi.fn().mockResolvedValue(null) }));
 
 const { answerWebsiteQuestion } = await import("../lib/chat/service");
 

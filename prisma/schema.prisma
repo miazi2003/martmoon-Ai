@@ -28,6 +28,23 @@ enum MessageRole {
   SYSTEM
 }
 
+enum UsageSource {
+  DIRECT_API
+  WIDGET
+}
+
+enum UsageStatus {
+  RESERVED
+  SUCCESS
+  FAILED
+  REJECTED_QUOTA
+}
+
+enum UsagePeriod {
+  DAILY
+  MONTHLY
+}
+
 model User {
   id            String         @id @default(cuid())
   email         String         @unique
@@ -39,6 +56,7 @@ model User {
   apiKeys       ApiKey[]
   conversations Conversation[]
   usageRecords  UsageRecord[]
+  usageCounters UsageCounter[]
 
   @@index([createdAt])
 }
@@ -147,18 +165,45 @@ model Message {
 }
 
 model UsageRecord {
-  id           String   @id @default(cuid())
+  id           String      @id @default(cuid())
   userId       String
   websiteId    String?
   apiKeyId     String?
-  periodStart  DateTime
-  requestCount Int      @default(0)
-  tokenCount   Int      @default(0)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
-  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  requestId    String      @unique
+  source       UsageSource
+  status       UsageStatus
+  provider     String?
+  model        String?
+  inputTokens  Int?
+  outputTokens Int?
+  totalTokens  Int?
+  failureCode  String?
+  createdAt    DateTime    @default(now())
+  user         User        @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, websiteId, apiKeyId, periodStart])
+  @@index([userId, createdAt])
+  @@index([websiteId, createdAt])
+  @@index([status, createdAt])
+}
+
+model UsageCounter {
+  id           String      @id @default(cuid())
+  userId       String
+  websiteId    String?
+  apiKeyId     String?
+  scopeKey     String
+  source       UsageSource
+  period       UsagePeriod
+  periodStart  DateTime
+  requestCount Int         @default(0)
+  inputTokens  Int?
+  outputTokens Int?
+  totalTokens  Int?
+  updatedAt    DateTime    @updatedAt
+  user         User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, scopeKey, period, periodStart])
   @@index([userId, periodStart])
   @@index([websiteId, periodStart])
+  @@index([apiKeyId, periodStart])
 }

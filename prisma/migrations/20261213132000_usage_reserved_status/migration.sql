@@ -1,0 +1,1 @@
+ALTER TYPE "UsageStatus" ADD VALUE 'RESERVED';
