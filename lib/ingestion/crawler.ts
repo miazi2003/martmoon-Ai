@@ -9,11 +9,16 @@ import { CrawlQueue } from "./discovery/queue";
 import { discoverSitemapUrls } from "./discovery/sitemap";
 import { discoverFeedUrls } from "./discovery/rss";
 import { readRobots } from "./robots";
+import { getRenderingConfig } from "./rendering/config";
+import { LocalPlaywrightRenderer } from "./rendering/local-playwright";
+import { RemoteBrowserRenderer } from "./rendering/remote-renderer";
+import type { BrowserRenderer } from "./rendering/interface";
 
 export type CrawledPage = { url: string; title?: string; text: string; metadata: Record<string, unknown> };
 
 export async function crawlWebsite(input: string): Promise<CrawledPage[]> {
   const config = getCrawlConfig();
+  const rendering = getRenderingConfig();
   const root = await assertSafeUrl(input);
   const origin = root.origin;
   const robots = await readRobots(origin);
@@ -26,14 +31,36 @@ export async function crawlWebsite(input: string): Promise<CrawledPage[]> {
   add(root.toString(), 0);
   for (const url of sitemap.urls) add(url, 0);
   const pages: CrawledPage[] = [];
-  while (queue.length && pages.length < config.maxPages) {
+  let renderer: BrowserRenderer | undefined;
+  if (rendering.enabled) {
+    try {
+      renderer = rendering.mode === "remote"
+        ? rendering.endpoint ? new RemoteBrowserRenderer(rendering.endpoint) : undefined
+        : new LocalPlaywrightRenderer();
+      if (!renderer) console.warn(JSON.stringify({ event: "ingestion_rendering_fallback", reason: "remote_renderer_endpoint_missing" }));
+    } catch {
+      console.warn(JSON.stringify({ event: "ingestion_rendering_fallback", reason: "renderer_initialization_failed" }));
+    }
+  }
+  let renderedPages = 0;
+  try {
+   while (queue.length && pages.length < config.maxPages) {
     const item = queue.take()!;
     const url = await assertSafeUrl(item.url, origin);
     const pageRobots = await readRobots(origin, url.pathname);
     if (!pageRobots.allowed) continue;
     try {
       const { body } = await fetchSafe(url.toString(), origin);
-      const extracted = extractHtmlContent(body, url.toString());
+      let extracted = extractHtmlContent(body, url.toString());
+      if (!hasMeaningfulContent(extracted.text, config.minContentCharacters) && renderer && renderedPages < rendering.maxPages) {
+        try {
+          const rendered = await renderer.render({ url: url.toString(), origin, timeoutMs: rendering.timeoutMs, maxResponseBytes: rendering.maxResponseBytes });
+          renderedPages++;
+          extracted = extractHtmlContent(rendered.html, rendered.url);
+        } catch (error) {
+          console.warn(JSON.stringify({ event: "ingestion_rendering_fallback", reason: error instanceof Error ? error.message.slice(0, 120) : "render_failed" }));
+        }
+      }
       if (hasMeaningfulContent(extracted.text, config.minContentCharacters))
         pages.push({ url: url.toString(), title: extracted.title, text: extracted.text, metadata: { ...extracted.metadata, headings: extracted.headings, quality: extracted.quality } });
       for (const link of discoverSameOriginLinks(body, url.toString(), origin, config.maxQueryParameters)) add(link, item.depth + 1);
@@ -45,6 +72,9 @@ export async function crawlWebsite(input: string): Promise<CrawledPage[]> {
       // Individual page failures do not abort the crawl.
     }
     if (config.delayMs) await new Promise((resolve) => setTimeout(resolve, config.delayMs));
+  }
+  } finally {
+    await renderer?.close?.();
   }
   return pages;
 }

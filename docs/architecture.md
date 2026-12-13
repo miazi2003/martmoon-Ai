@@ -7,6 +7,8 @@ flowchart LR
   Dashboard --> Auth[Session auth]
   Dashboard --> Crawl[Crawler]
   Crawl --> Extract[Cheerio extraction/chunking]
+  Extract -. insufficient static content .-> Browser[Opt-in Playwright worker]
+  Browser --> Extract
   Extract --> Embed[FreeLLMAPI embeddings]
   Embed --> PG[(PostgreSQL + pgvector)]
   Widget --> Chat[Chat API]
@@ -25,3 +27,8 @@ relational queries; parameterized raw SQL is used for pgvector and counters.
 
 The crawler runs in the current server process after a job is created. It is
 not a durable queue and can be interrupted by a process restart.
+
+Browser rendering is opt-in and disabled by default. Local Playwright rendering
+is intended for development or a dedicated worker process; it must not run
+inside Vercel serverless functions. A future remote renderer can implement the
+same `BrowserRenderer` interface without changing extraction or persistence.

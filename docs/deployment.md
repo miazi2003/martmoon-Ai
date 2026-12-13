@@ -26,3 +26,17 @@ npm run start
 Customers copy the generated `/widget.js` script from the dashboard into their
 site before `</body>`. Payment processing, durable crawling, distributed rate
 limiting, and live concurrency verification are not implemented.
+
+JavaScript rendering is disabled by default. For local development, install
+the package and Chromium with:
+
+```bash
+npm install
+npx playwright install chromium
+```
+
+Then set `INGESTION_RENDERING_ENABLED=true`. Do not launch Chromium inside a
+Vercel serverless function. Production rendering requires a separate worker
+with network-level egress restrictions or a secure SSRF-blocking proxy, and a
+remote renderer adapter configured only after its endpoint and authentication
+contract are defined.

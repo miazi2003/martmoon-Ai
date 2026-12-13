@@ -15,3 +15,12 @@
 
 Remaining production hardening includes shared rate limits, a durable crawl
 queue, server-side session revocation, and persisted multi-origin allowlists.
+
+Browser rendering is not enabled by default. The local renderer blocks unsafe
+protocols, cross-origin requests, WebSockets, service workers, private/internal
+addresses, and redirects that fail the existing URL safety checks. Playwright
+request interception is defense-in-depth, not complete network isolation:
+production browser workers require network-level egress restrictions or a
+secure proxy that blocks private ranges, DNS rebinding, and cloud metadata
+endpoints. CAPTCHA, authentication, Cloudflare, and anti-bot challenges are not
+bypassed.
