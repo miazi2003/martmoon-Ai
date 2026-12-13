@@ -1,0 +1,23 @@
+import { z } from "zod";
+import { answerWebsiteQuestion } from "@/lib/chat/service";
+
+const requestSchema = z.object({
+  question: z.string().trim().min(1).max(2_000),
+  conversationId: z.string().trim().min(1).max(100).optional(),
+});
+
+export async function POST(request: Request, { params }: { params: Promise<{ websiteId: string }> }) {
+  const { websiteId } = await params;
+  let body: unknown;
+  try { body = await request.json(); } catch { return Response.json({ error: "Invalid JSON body" }, { status: 400 }); }
+  const parsed = requestSchema.safeParse(body);
+  if (!parsed.success) return Response.json({ error: "Question is required and must be at most 2000 characters" }, { status: 400 });
+  try {
+    const result = await answerWebsiteQuestion({ apiKey: request.headers.get("x-api-key"), websiteId, ...parsed.data });
+    return Response.json(result);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Chat request failed";
+    const status = message === "Unauthorized" ? 401 : message === "Conversation not found" ? 404 : message.includes("Question") ? 400 : message === "Chat provider unavailable" ? 503 : 500;
+    return Response.json({ error: message === "Unauthorized" ? message : message === "Conversation not found" ? message : status === 400 ? message : "Chat request failed" }, { status });
+  }
+}
