@@ -5,7 +5,7 @@ export default function RegisterPage() {
   return (
     <main className="auth-page">
       <div className="auth-card">
-        <p className="eyebrow">WEB AGENT</p>
+        <p className="eyebrow">MARTMOON AI</p>
         <h1>Start building</h1>
         <p className="muted">Create a workspace for your website chatbot.</p>
         <AuthForm mode="register" />

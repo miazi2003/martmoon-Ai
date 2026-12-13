@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Web Agent — AI website assistants",
+  title: "MARTMOON AI — Website assistants",
   description: "Build a grounded AI assistant from your website content.",
 };
 

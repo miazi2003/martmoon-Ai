@@ -24,23 +24,19 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   return (
     <form onSubmit={submit} className="space-y-4">
       {mode === "register" && (
-        <input name="name" placeholder="Your name" className="field" />
+        <label className="field-group">
+          <span className="field-label">Name</span>
+          <input name="name" placeholder="Your name" className="field" />
+        </label>
       )}
-      <input
-        required
-        name="email"
-        type="email"
-        placeholder="you@company.com"
-        className="field"
-      />
-      <input
-        required
-        name="password"
-        type="password"
-        minLength={8}
-        placeholder="Password (8+ characters)"
-        className="field"
-      />
+      <label className="field-group">
+        <span className="field-label">Email address</span>
+        <input required name="email" type="email" placeholder="you@company.com" className="field" />
+      </label>
+      <label className="field-group">
+        <span className="field-label">Password</span>
+        <input required name="password" type="password" minLength={8} placeholder="8+ characters" className="field" />
+      </label>
       {error && <p className="error">{error}</p>}
       <button disabled={busy} className="button w-full">
         {busy ? "Working…" : mode === "login" ? "Log in" : "Create account"}

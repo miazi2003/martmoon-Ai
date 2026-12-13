@@ -26,19 +26,14 @@ export function WebsiteManager() {
   }
   return (
     <form onSubmit={submit} className="add-website">
-      <input
-        required
-        name="name"
-        placeholder="Website name"
-        className="field"
-      />
-      <input
-        required
-        name="url"
-        type="url"
-        placeholder="https://yourwebsite.com"
-        className="field"
-      />
+      <label className="field-group">
+        <span className="field-label">Name</span>
+        <input required name="name" placeholder="Website name" className="field" />
+      </label>
+      <label className="field-group">
+        <span className="field-label">Website URL</span>
+        <input required name="url" type="url" placeholder="https://yourwebsite.com" className="field" />
+      </label>
       <button className="button" disabled={busy}>
         {busy ? "Adding…" : "Add website"}
       </button>

@@ -5,7 +5,7 @@ export default function Home() {
     <main className="landing">
       <nav className="landing-nav">
         <span className="brand">
-          WEB AGENT<span>AI</span>
+          MARTMOON<span>AI</span>
         </span>
         <div>
           <Link href="/login" className="nav-link">

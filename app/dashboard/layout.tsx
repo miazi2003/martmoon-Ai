@@ -16,7 +16,7 @@ export default async function DashboardLayout({
     <div className="dashboard-shell">
       <aside className="sidebar">
         <Link href="/dashboard" className="brand">
-          WEB AGENT<span>AI</span>
+          MARTMOON<span>AI</span>
         </Link>
         <nav>
           <Link href="/dashboard">Overview</Link>
