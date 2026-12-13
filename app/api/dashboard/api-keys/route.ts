@@ -2,6 +2,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { generateApiKey } from "@/lib/security/generate-api-key";
+import { sameOriginMutation } from "@/lib/security/same-origin";
 
 const schema = z.object({
   name: z.string().trim().min(1).max(80),
@@ -27,6 +28,7 @@ export async function GET() {
   return Response.json({ keys });
 }
 export async function POST(request: Request) {
+  if (!sameOriginMutation(request)) return Response.json({ error: "Invalid request origin" }, { status: 403 });
   const user = await getCurrentUser();
   if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
   const parsed = schema.safeParse(await request.json().catch(() => null));

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createWidgetToken, verifyWidgetToken } from "../lib/widget/token";
 import { originAllowed } from "../lib/widget/origin";
 import { allowWidgetRequest } from "../lib/widget/rate-limit";
+import { sameOriginMutation } from "../lib/security/same-origin";
 
 describe("widget security", () => {
   it("signs tokens to a website and rejects tampering or wrong scope", () => {
@@ -48,5 +49,10 @@ describe("widget security", () => {
     expect(allowWidgetRequest(key)).toBe(true);
     for (let index = 1; index < 30; index += 1) allowWidgetRequest(key);
     expect(allowWidgetRequest(key)).toBe(false);
+  });
+
+  it("rejects cross-origin cookie mutations", () => {
+    expect(sameOriginMutation(new Request("https://app.test/api", { method: "POST", headers: { origin: "https://evil.test" } }))).toBe(false);
+    expect(sameOriginMutation(new Request("https://app.test/api", { method: "POST", headers: { origin: "https://app.test" } }))).toBe(true);
   });
 });

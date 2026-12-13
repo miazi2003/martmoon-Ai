@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { createHash } from "node:crypto";
 import { answerWebsiteQuestion } from "@/lib/chat/service";
+import { allowRequest } from "@/lib/widget/rate-limit";
 
 const requestSchema = z.object({
   question: z.string().trim().min(1).max(2_000),
@@ -23,6 +25,8 @@ export async function POST(
       { error: "Question is required and must be at most 2000 characters" },
       { status: 400 },
     );
+  const rateKey = request.headers.get("x-api-key") ? createHash("sha256").update(request.headers.get("x-api-key")!).digest("hex") : request.headers.get("x-forwarded-for") || "unknown";
+  if (!allowRequest(`direct-api:${rateKey}`)) return Response.json({ error: "Too many requests" }, { status: 429 });
   try {
     const result = await answerWebsiteQuestion({
       apiKey: request.headers.get("x-api-key"),

@@ -1,0 +1,27 @@
+# Architecture
+
+```mermaid
+flowchart LR
+  Visitor --> Widget[Shadow DOM widget]
+  Customer --> Dashboard
+  Dashboard --> Auth[Session auth]
+  Dashboard --> Crawl[Crawler]
+  Crawl --> Extract[Cheerio extraction/chunking]
+  Extract --> Embed[FreeLLMAPI embeddings]
+  Embed --> PG[(PostgreSQL + pgvector)]
+  Widget --> Chat[Chat API]
+  API[Direct API] --> Chat
+  Chat --> Quota[Atomic usage reservation]
+  Chat --> EmbedQ[Query embedding]
+  EmbedQ --> PG
+  PG --> Context[Scoped context]
+  Context --> LLM[Gemini/FreeLLMAPI chat]
+  LLM --> Chat
+```
+
+Tenant boundaries are enforced by user ownership of websites, API-key scope,
+widget-token scope, and `userId + websiteId` retrieval filters. Prisma handles
+relational queries; parameterized raw SQL is used for pgvector and counters.
+
+The crawler runs in the current server process after a job is created. It is
+not a durable queue and can be interrupted by a process restart.

@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { websiteSchema } from "@/lib/auth/validation";
 import { assertSafeUrl } from "@/lib/ingestion/url-safety";
+import { sameOriginMutation } from "@/lib/security/same-origin";
 
 export async function GET() {
   const user = await getCurrentUser();
@@ -18,6 +19,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  if (!sameOriginMutation(request)) return Response.json({ error: "Invalid request origin" }, { status: 403 });
   const user = await getCurrentUser();
   if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
   const parsed = websiteSchema.safeParse(
