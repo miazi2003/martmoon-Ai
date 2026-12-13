@@ -1,69 +1,50 @@
 import * as cheerio from "cheerio";
 import { fetchSafe } from "./fetch-safe";
-import { allowsByRobots } from "./robots";
-import { assertSafeUrl, sameOrigin } from "./url-safety";
-import { extractContent } from "./content";
+import { assertSafeUrl } from "./url-safety";
+import { extractHtmlContent } from "./extraction/html";
+import { hasMeaningfulContent } from "./extraction/quality";
+import { getCrawlConfig } from "./crawl-config";
+import { discoverSameOriginLinks, normalizeUrl } from "./discovery/links";
+import { CrawlQueue } from "./discovery/queue";
+import { discoverSitemapUrls } from "./discovery/sitemap";
+import { discoverFeedUrls } from "./discovery/rss";
+import { readRobots } from "./robots";
 
-export type CrawledPage = {
-  url: string;
-  title?: string;
-  text: string;
-  metadata: Record<string, string>;
-};
-
-const MAX_PAGES = 20;
-const DELAY_MS = 250;
-
-async function sitemapUrls(origin: string): Promise<string[]> {
-  try {
-    const { body } = await fetchSafe(`${origin}/sitemap.xml`, origin);
-    const $ = cheerio.load(body, { xmlMode: true });
-    return $("url loc")
-      .map((_, el) => $(el).text().trim())
-      .get();
-  } catch {
-    return [];
-  }
-}
+export type CrawledPage = { url: string; title?: string; text: string; metadata: Record<string, unknown> };
 
 export async function crawlWebsite(input: string): Promise<CrawledPage[]> {
+  const config = getCrawlConfig();
   const root = await assertSafeUrl(input);
   const origin = root.origin;
-  const discovered = [root.toString(), ...(await sitemapUrls(origin))];
-  const queue = [...new Set(discovered)];
-  const seen = new Set<string>();
+  const robots = await readRobots(origin);
+  const sitemap = await discoverSitemapUrls([`${origin}/sitemap.xml`, ...robots.sitemaps], origin, { maxUrls: config.maxSitemapUrls, maxDepth: config.maxSitemapDepth });
+  const queue = new CrawlQueue();
+  const add = (url: string, depth: number) => {
+    const normalized = normalizeUrl(url, origin, config.maxQueryParameters);
+    if (normalized) queue.add(normalized, depth, config.maxDepth);
+  };
+  add(root.toString(), 0);
+  for (const url of sitemap.urls) add(url, 0);
   const pages: CrawledPage[] = [];
-  while (queue.length && pages.length < MAX_PAGES) {
-    const candidate = queue.shift()!;
-    let url: URL;
+  while (queue.length && pages.length < config.maxPages) {
+    const item = queue.take()!;
+    const url = await assertSafeUrl(item.url, origin);
+    const pageRobots = await readRobots(origin, url.pathname);
+    if (!pageRobots.allowed) continue;
     try {
-      url = await assertSafeUrl(candidate, origin);
-    } catch {
-      continue;
-    }
-    const key = url.toString();
-    if (seen.has(key) || !(await allowsByRobots(origin, url.pathname)))
-      continue;
-    seen.add(key);
-    try {
-      const { body } = await fetchSafe(key, origin);
-      const extracted = extractContent(body);
-      if (extracted.text.length >= 80) pages.push({ url: key, ...extracted });
+      const { body } = await fetchSafe(url.toString(), origin);
+      const extracted = extractHtmlContent(body, url.toString());
+      if (hasMeaningfulContent(extracted.text, config.minContentCharacters))
+        pages.push({ url: url.toString(), title: extracted.title, text: extracted.text, metadata: { ...extracted.metadata, headings: extracted.headings, quality: extracted.quality } });
+      for (const link of discoverSameOriginLinks(body, url.toString(), origin, config.maxQueryParameters)) add(link, item.depth + 1);
       const $ = cheerio.load(body);
-      $("a[href]").each((_, el) => {
-        try {
-          const link = new URL($(el).attr("href")!, key);
-          if (
-            sameOrigin(link, origin) &&
-            ["http:", "https:"].includes(link.protocol)
-          )
-            queue.push(link.toString());
-        } catch {}
-      });
+      const feedLinks = $("link[rel='alternate']").map((_, el) => $(el).attr("href") || "").get().filter(Boolean).map((href) => new URL(href, url).toString());
+      const feeds = await discoverFeedUrls(feedLinks, origin, config.maxFeedItems);
+      for (const feedUrl of feeds.urls) add(feedUrl, item.depth + 1);
     } catch {
-      /* failed pages do not abort the crawl */
+      // Individual page failures do not abort the crawl.
     }
-    await new Promise((resolve) => setTimeout(resolve, DELAY_MS));
+    if (config.delayMs) await new Promise((resolve) => setTimeout(resolve, config.delayMs));
   }
   return pages;
 }

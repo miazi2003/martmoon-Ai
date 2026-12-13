@@ -1,6 +1,6 @@
-import { Prisma } from "@/generated/prisma/client";
-import { prisma } from "@/lib/db";
-import { FreeLLMAPIEmbeddingProvider } from "@/lib/ai/embeddings/freellmapi";
+import { Prisma } from "../../generated/prisma/client";
+import { prisma } from "../db";
+import { FreeLLMAPIEmbeddingProvider } from "../ai/embeddings/freellmapi";
 import { crawlWebsite } from "./crawler";
 import { chunkText, contentHash } from "./content";
 
@@ -26,6 +26,8 @@ export async function ingestWebsite(
   });
   try {
     const pages = await crawlWebsite(website.url);
+    if (pages.length === 0)
+      throw new Error("No crawlable content found");
     let documents = 0;
     for (const page of pages)
       for (const [chunkIndex, chunk] of chunkText(page.text).entries()) {
