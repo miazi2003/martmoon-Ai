@@ -54,11 +54,22 @@ export async function crawlWebsite(input: string): Promise<CrawledPage[]> {
       let extracted = extractHtmlContent(body, url.toString());
       if (!hasMeaningfulContent(extracted.text, config.minContentCharacters) && renderer && renderedPages < rendering.maxPages) {
         try {
-          const rendered = await renderer.render({ url: url.toString(), origin, timeoutMs: rendering.timeoutMs, maxResponseBytes: rendering.maxResponseBytes });
+          const rendered = await renderer.render({ url: url.toString(), origin, timeoutMs: rendering.timeoutMs, maxResponseBytes: rendering.maxResponseBytes, settleMs: rendering.settleMs });
           renderedPages++;
           extracted = extractHtmlContent(rendered.html, rendered.url);
+          console.warn(JSON.stringify({
+            event: "ingestion_rendering_diagnostics",
+            attempted: true,
+            navigationSucceeded: rendered.diagnostics?.navigationSucceeded ?? true,
+            settleCompleted: rendered.diagnostics?.settleCompleted ?? false,
+            settleDeadlineReached: rendered.diagnostics?.settleDeadlineReached ?? false,
+            elapsedMs: rendered.diagnostics?.elapsedMs,
+            renderedHtmlBytes: rendered.diagnostics?.renderedHtmlBytes ?? Buffer.byteLength(rendered.html, "utf8"),
+            extractedTextLength: extracted.text.length,
+            contentQuality: extracted.quality,
+          }));
         } catch (error) {
-          console.warn(JSON.stringify({ event: "ingestion_rendering_fallback", reason: error instanceof Error ? error.message.slice(0, 120) : "render_failed" }));
+          console.warn(JSON.stringify({ event: "ingestion_rendering_fallback", attempted: true, navigationSucceeded: false, reason: error instanceof Error ? error.message.slice(0, 120) : "render_failed" }));
         }
       }
       if (hasMeaningfulContent(extracted.text, config.minContentCharacters))

@@ -37,6 +37,12 @@ npx playwright install chromium
 
 Then set `INGESTION_RENDERING_ENABLED=true`. Do not launch Chromium inside a
 Vercel serverless function. Production rendering requires a separate worker
-with network-level egress restrictions or a secure SSRF-blocking proxy, and a
+
+The local renderer waits for a bounded DOM-stability and network-quiet window
+before capturing HTML. Configure this with `INGESTION_RENDER_SETTLE_MS` (default
+1500 ms, maximum 30000 ms). The overall render timeout remains authoritative;
+the renderer never waits indefinitely and does not require `networkidle`.
+That worker must run with network-level egress restrictions or a secure
+SSRF-blocking proxy, and a
 remote renderer adapter configured only after its endpoint and authentication
 contract are defined.

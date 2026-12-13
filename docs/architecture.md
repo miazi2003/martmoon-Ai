@@ -29,6 +29,9 @@ The crawler runs in the current server process after a job is created. It is
 not a durable queue and can be interrupted by a process restart.
 
 Browser rendering is opt-in and disabled by default. Local Playwright rendering
+uses a bounded DOM-stability and network-quiet settle phase before capturing
+HTML. The settle window is controlled by `INGESTION_RENDER_SETTLE_MS` and is
+still bounded by the overall renderer timeout.
 is intended for development or a dedicated worker process; it must not run
 inside Vercel serverless functions. A future remote renderer can implement the
 same `BrowserRenderer` interface without changing extraction or persistence.

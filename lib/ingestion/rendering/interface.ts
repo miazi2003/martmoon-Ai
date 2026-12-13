@@ -3,11 +3,21 @@ export type BrowserRenderRequest = {
   origin: string;
   timeoutMs: number;
   maxResponseBytes: number;
+  settleMs: number;
+};
+
+export type BrowserRenderDiagnostics = {
+  navigationSucceeded: boolean;
+  settleCompleted: boolean;
+  settleDeadlineReached: boolean;
+  elapsedMs: number;
+  renderedHtmlBytes: number;
 };
 
 export type BrowserRenderResult = {
   url: string;
   html: string;
+  diagnostics?: BrowserRenderDiagnostics;
 };
 
 export interface BrowserRenderer {

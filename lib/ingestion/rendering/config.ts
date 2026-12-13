@@ -5,6 +5,7 @@ export type RenderingConfig = {
   timeoutMs: number;
   maxPages: number;
   maxResponseBytes: number;
+  settleMs: number;
 };
 
 function bounded(name: string, fallback: number, max: number) {
@@ -21,5 +22,6 @@ export function getRenderingConfig(): RenderingConfig {
     timeoutMs: bounded("INGESTION_RENDER_TIMEOUT_MS", 15_000, 120_000),
     maxPages: bounded("INGESTION_RENDER_MAX_PAGES", 20, 500),
     maxResponseBytes: bounded("INGESTION_RENDER_MAX_RESPONSE_BYTES", 2_000_000, 20_000_000),
+    settleMs: bounded("INGESTION_RENDER_SETTLE_MS", 1_500, 30_000),
   };
 }
