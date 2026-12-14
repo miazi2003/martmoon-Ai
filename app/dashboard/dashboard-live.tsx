@@ -1,13 +1,29 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { usePolling } from "@/lib/dashboard/use-polling";
+import { WEBSITE_MUTATION_EVENT, type WebsiteMutation } from "@/lib/dashboard/website-sync";
 
 type Website = { id: string; name: string; status: string; documents: number; conversations: number };
 type Stats = { websites: number; documents: number; conversations: number; messages: number };
 
 export function DashboardLive({ initialWebsites, initialStats }: { initialWebsites: Website[]; initialStats: Stats }) {
+  const [visibleData, setVisibleData] = useState({ stats: initialStats, websites: initialWebsites });
+  const [mutationVersion, setMutationVersion] = useState(0);
+  useEffect(() => {
+    const onMutation = (event: Event) => {
+      const mutation = (event as CustomEvent<WebsiteMutation>).detail;
+      setVisibleData((current) => mutation.type === "created"
+        ? { stats: { ...current.stats, websites: current.stats.websites + 1 }, websites: [{ ...mutation.website }, ...current.websites.filter((site) => site.id !== mutation.website.id)] }
+        : mutation.type === "deleted"
+          ? { stats: { ...current.stats, websites: Math.max(0, current.stats.websites - 1) }, websites: current.websites.filter((site) => site.id !== mutation.websiteId) }
+          : current);
+      setMutationVersion((version) => version + 1);
+    };
+    window.addEventListener(WEBSITE_MUTATION_EVENT, onMutation);
+    return () => window.removeEventListener(WEBSITE_MUTATION_EVENT, onMutation);
+  }, []);
   const load = useCallback(async (signal: AbortSignal) => {
     const [statsResponse, websitesResponse] = await Promise.all([
       fetch("/api/dashboard/stats", { signal, cache: "no-store" }),
@@ -18,7 +34,11 @@ export function DashboardLive({ initialWebsites, initialStats }: { initialWebsit
     const data = (await websitesResponse.json()) as { websites: Array<{ id: string; name: string; status: string; _count: { documents: number; conversations: number } }> };
     return { stats, websites: data.websites.map((site) => ({ ...site, documents: site._count.documents, conversations: site._count.conversations })) };
   }, []);
-  const data = usePolling(load, { stats: initialStats, websites: initialWebsites }, { intervalMs: 20000 });
+  return <DashboardPoller key={mutationVersion} load={load} initial={visibleData} />;
+}
+
+function DashboardPoller({ load, initial }: { load: (signal: AbortSignal) => Promise<{ stats: Stats; websites: Website[] }>; initial: { stats: Stats; websites: Website[] } }) {
+  const data = usePolling(load, initial, { intervalMs: 20000 });
   return <>
     <div className="stats-grid"><Stat label="Websites" value={data.stats.websites} /><Stat label="Indexed chunks" value={data.stats.documents} /><Stat label="Conversations" value={data.stats.conversations} /></div>
     <section className="panel"><div className="panel-head"><h2>Your websites</h2><Link href="/dashboard/websites" className="link">Manage all</Link></div>

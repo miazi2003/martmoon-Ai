@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BrandLogo } from "../brand-logo";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { getCurrentUser } from "@/lib/auth/session";
@@ -16,6 +17,7 @@ export default async function DashboardLayout({
     <div className="dashboard-shell">
       <aside className="sidebar">
         <Link href="/dashboard" className="brand">
+          <BrandLogo />
           MARTMOON<span>AI</span>
         </Link>
         <nav>

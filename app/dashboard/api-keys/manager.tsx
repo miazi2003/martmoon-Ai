@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 type Key = {
   id: string;
@@ -17,32 +17,48 @@ export function ApiKeyManager({
   initialKeys: Key[];
 }) {
   const router = useRouter();
+  const pending = useRef(false);
   const [secret, setSecret] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   async function create(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending.current) return;
+    pending.current = true;
+    const form = event.currentTarget;
     setBusy(true);
     setError("");
+    try {
     const response = await fetch("/api/dashboard/api-keys", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(
-        Object.fromEntries(new FormData(event.currentTarget)),
+        Object.fromEntries(new FormData(form)),
       ),
     });
     const data = await response.json();
     if (!response.ok) setError(data.error || "Unable to create key");
     else {
       setSecret(data.secret);
-      event.currentTarget.reset();
+      form.reset();
       router.refresh();
     }
+    } catch { setError("Unable to create key"); } finally {
+    pending.current = false;
     setBusy(false);
+    }
   }
   async function revoke(id: string) {
-    await fetch(`/api/dashboard/api-keys/${id}`, { method: "POST" });
-    router.refresh();
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(`/api/dashboard/api-keys/${id}`, { method: "POST" });
+      if (!response.ok) throw new Error();
+      router.refresh();
+    } catch { setError("Unable to revoke key"); }
+    finally { pending.current = false; setBusy(false); }
   }
   return (
     <>
@@ -56,10 +72,10 @@ export function ApiKeyManager({
             </option>
           ))}
         </select>
-        <button className="button" disabled={busy}>
+        <button className="button" disabled={busy} aria-busy={busy}>
           {busy ? "Creating…" : "Create key"}
         </button>
-        {error && <p className="error full">{error}</p>}
+        {error && <p role="alert" className="error full">{error}</p>}
       </form>
       {secret && (
         <section className="panel secret-panel">
@@ -90,6 +106,7 @@ export function ApiKeyManager({
                 ) : (
                   <button
                     className="button danger small"
+                    disabled={busy}
                     onClick={() => revoke(key.id)}
                   >
                     Revoke

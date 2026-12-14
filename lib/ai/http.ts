@@ -14,11 +14,14 @@ export async function fetchWithTimeout(
       signal: init.signal ?? controller.signal,
     });
     if (!response.ok) {
-      throw new AIProviderError(
+      const error = new AIProviderError(
         `AI provider request failed with status ${response.status}`,
         provider,
         response.status,
       );
+      error.category = "http";
+      error.safeCode = `HTTP_${response.status}`;
+      throw error;
     }
     return response;
   } catch (error) {
@@ -27,7 +30,10 @@ export async function fetchWithTimeout(
       error instanceof Error && error.name === "AbortError"
         ? "AI provider request timed out"
         : "AI provider request failed";
-    throw new AIProviderError(message, provider, undefined, { cause: error });
+    const wrapped = new AIProviderError(message, provider, undefined, { cause: error });
+    wrapped.category = error instanceof Error && error.name === "AbortError" ? "timeout" : "network";
+    wrapped.safeCode = wrapped.category === "timeout" ? "REQUEST_TIMEOUT" : "NETWORK_FAILURE";
+    throw wrapped;
   } finally {
     clearTimeout(timeout);
   }

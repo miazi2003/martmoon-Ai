@@ -3,6 +3,8 @@ import { prisma } from "../db";
 import { FreeLLMAPIEmbeddingProvider } from "../ai/embeddings/freellmapi";
 import { crawlWebsite } from "./crawler";
 import { chunkText, contentHash } from "./content";
+import { AIProviderError } from "../ai/errors";
+import { logEmbeddingDiagnostic } from "../observability/diagnostics";
 
 const EMBEDDING_DIMENSIONS = 3072;
 
@@ -20,11 +22,13 @@ export async function ingestWebsite(
   });
   if (!website) throw new Error("Website not found");
   const embeddingProvider = new FreeLLMAPIEmbeddingProvider();
-  await prisma.website.update({
-    where: { id: website.id },
-    data: { status: "CRAWLING" },
-  });
   try {
+    const running = await prisma.crawlJob.updateMany({
+      where: { id: jobId, websiteId: website.id, status: "QUEUED" },
+      data: { status: "RUNNING", startedAt: new Date() },
+    });
+    if (!running.count) return { documents: 0, pages: 0 };
+    await prisma.website.update({ where: { id: website.id }, data: { status: "CRAWLING" } });
     const pages = await crawlWebsite(website.url);
     if (pages.length === 0)
       throw new Error("No crawlable content found");
@@ -36,7 +40,13 @@ export async function ingestWebsite(
           where: { websiteId: website.id, contentHash: hash, chunkIndex },
         });
         if (existing) continue;
-        const embedding = await embeddingProvider.embed(chunk);
+        let embedding;
+        try {
+          embedding = await embeddingProvider.embed(chunk);
+        } catch (error) {
+          logEmbeddingDiagnostic(jobId, embeddingProvider.model, "embedding_request", error);
+          throw error;
+        }
         if (embedding.vector.length !== EMBEDDING_DIMENSIONS)
           throw new Error("Embedding dimension mismatch");
         const id = crypto.randomUUID();
@@ -45,8 +55,9 @@ export async function ingestWebsite(
         );
         documents++;
       }
-    await prisma.crawlJob.update({
-      where: { id: jobId },
+    await prisma.website.update({ where: { id: website.id }, data: { status: "ACTIVE", lastCrawledAt: new Date() } });
+    await prisma.crawlJob.updateMany({
+      where: { id: jobId, websiteId: website.id, status: "RUNNING" },
       data: {
         status: "COMPLETED",
         completedAt: new Date(),
@@ -54,25 +65,21 @@ export async function ingestWebsite(
         pagesCrawled: pages.length,
       },
     });
-    await prisma.website.update({
-      where: { id: website.id },
-      data: { status: "ACTIVE", lastCrawledAt: new Date() },
-    });
     return { documents, pages: pages.length };
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Ingestion failed";
-    await prisma.crawlJob.update({
-      where: { id: jobId },
+    const message = error instanceof AIProviderError ? "Embedding provider unavailable. Please try again later." : error instanceof Error && error.message === "No crawlable content found" ? error.message : "Website ingestion failed. Please try again later.";
+    const failed = await prisma.crawlJob.updateMany({
+      where: { id: jobId, websiteId: website.id, status: "RUNNING" },
       data: {
         status: "FAILED",
         completedAt: new Date(),
-        errorMessage: message.slice(0, 500),
+        errorMessage: message,
       },
     });
-    await prisma.website.update({
+    if (failed.count) await prisma.website.update({
       where: { id: website.id },
       data: { status: "ERROR" },
     });
-    throw new Error("Website ingestion failed");
+    throw new Error("Website ingestion failed", { cause: error });
   }
 }

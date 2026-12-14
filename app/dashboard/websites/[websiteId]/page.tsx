@@ -41,21 +41,7 @@ export default async function WebsiteDetail({
         </div>
         <WebsiteActions websiteId={website.id} />
       </header>
-      <WebsiteLive initial={{ id: website.id, name: website.name, url: website.url, status: website.status, lastCrawledAt: website.lastCrawledAt?.toISOString() || null, counts: website._count, crawlJobs: website.crawlJobs.map((job) => ({ ...job, createdAt: job.createdAt.toISOString(), completedAt: job.completedAt?.toISOString() || null })) }} />
-      <div className="stats-grid">
-        <div className="stat">
-          <span>Indexed chunks</span>
-          <strong>{website._count.documents}</strong>
-        </div>
-        <div className="stat">
-          <span>Conversations</span>
-          <strong>{website._count.conversations}</strong>
-        </div>
-        <div className="stat">
-          <span>Latest status</span>
-          <strong className="small-value">{website.status}</strong>
-        </div>
-      </div>
+      <WebsiteLive initial={{ id: website.id, name: website.name, url: website.url, status: website.status, lastCrawledAt: website.lastCrawledAt?.toISOString() || null, counts: website._count, crawlJobs: website.crawlJobs.map((job) => ({ ...job, createdAt: job.createdAt.toISOString(), completedAt: job.completedAt?.toISOString() || null })) }}>
       <section className="panel install">
         <div className="panel-head">
           <h2>Install your assistant</h2>
@@ -69,36 +55,7 @@ export default async function WebsiteDetail({
           <code>{embedCode}</code>
         </pre>
       </section>
-      <section className="panel">
-        <div className="panel-head">
-          <h2>Ingestion history</h2>
-        </div>
-        {website.crawlJobs.length ? (
-          <div className="table-list">
-            {website.crawlJobs.map((job) => (
-              <div className="row" key={job.id}>
-                <span>
-                  <strong>{job.status}</strong>
-                  <small>
-                    {job.pagesCrawled} pages crawled ·{" "}
-                    {job.createdAt.toLocaleString()}
-                  </small>
-                </span>
-                {job.errorMessage && (
-                  <span className="error-text">{job.errorMessage}</span>
-                )}
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="empty">
-            <p>
-              No ingestion jobs yet. Start your first crawl to index this
-              website.
-            </p>
-          </div>
-        )}
-      </section>
+      </WebsiteLive>
     </>
   );
 }

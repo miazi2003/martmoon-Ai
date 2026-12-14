@@ -56,10 +56,33 @@ export class FreeLLMAPIEmbeddingProvider implements EmbeddingProvider {
       },
       this.name,
     );
-    const payload = (await response.json()) as EmbeddingPayload;
+    let payload: EmbeddingPayload;
+    try {
+      payload = (await response.json()) as EmbeddingPayload;
+    } catch (cause) {
+      const error = new AIProviderError("Embedding provider returned invalid JSON", this.name, undefined, { cause });
+      error.category = "invalid_response";
+      error.safeCode = "INVALID_JSON";
+      throw error;
+    }
     const candidate = payload.data?.[0]?.embedding;
+    if (candidate === undefined) {
+      const error = new AIProviderError("Embedding provider returned no vector", this.name);
+      error.category = "invalid_response";
+      error.safeCode = "MISSING_VECTOR";
+      throw error;
+    }
+    let vector: number[];
+    try {
+      vector = validateEmbeddingVector(candidate);
+    } catch (cause) {
+      const error = new AIProviderError("Embedding provider returned an invalid vector", this.name, undefined, { cause });
+      error.category = "validation";
+      error.safeCode = "INVALID_VECTOR";
+      throw error;
+    }
     return {
-      vector: validateEmbeddingVector(candidate),
+      vector,
       model: payload.model || this.model,
       provider: this.name,
     };

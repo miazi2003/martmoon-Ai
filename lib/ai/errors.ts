@@ -13,6 +13,8 @@ export class AIProviderError extends Error {
   }
   readonly providerCode?: number;
   readonly providerStatus?: string;
+  category?: "timeout" | "network" | "http" | "invalid_response" | "validation";
+  safeCode?: string;
 }
 
 type ErrorLike = {

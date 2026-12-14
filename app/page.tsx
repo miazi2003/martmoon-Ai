@@ -1,10 +1,12 @@
 import Link from "next/link";
+import { BrandLogo } from "./brand-logo";
 
 export default function Home() {
   return (
     <main className="landing">
       <nav className="landing-nav">
         <span className="brand">
+          <BrandLogo />
           MARTMOON<span>AI</span>
         </span>
         <div>

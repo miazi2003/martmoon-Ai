@@ -5,7 +5,7 @@ export default function LoginPage() {
   return (
     <main className="auth-page">
       <div className="auth-card">
-        <p className="eyebrow">MARTMOON AI</p>
+        <p className="eyebrow brand-label"><BrandLogo />MARTMOON AI</p>
         <h1>Welcome back</h1>
         <p className="muted">Sign in to manage your website assistant.</p>
         <AuthForm mode="login" />
@@ -19,3 +19,4 @@ export default function LoginPage() {
     </main>
   );
 }
+import { BrandLogo } from "../brand-logo";

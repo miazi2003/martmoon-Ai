@@ -37,3 +37,17 @@ export function logChatDiagnostic(
   };
   console.error(JSON.stringify(record));
 }
+
+export function logEmbeddingDiagnostic(jobId: string, model: string, stage: string, error: unknown): void {
+  const value = error as { provider?: unknown; status?: unknown; safeCode?: unknown; category?: unknown };
+  console.error(JSON.stringify({
+    event: "embedding_diagnostic",
+    jobId,
+    provider: value?.provider === "freellmapi" ? "freellmapi" : "unknown",
+    model: sanitizeMessage(model),
+    stage,
+    category: typeof value?.category === "string" ? value.category : "unexpected",
+    ...(typeof value?.status === "number" ? { httpStatus: value.status } : {}),
+    code: typeof value?.safeCode === "string" ? value.safeCode : "UNEXPECTED_ERROR",
+  }));
+}

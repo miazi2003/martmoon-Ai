@@ -24,9 +24,15 @@ export async function crawlWebsite(input: string): Promise<CrawledPage[]> {
   const robots = await readRobots(origin);
   const sitemap = await discoverSitemapUrls([`${origin}/sitemap.xml`, ...robots.sitemaps], origin, { maxUrls: config.maxSitemapUrls, maxDepth: config.maxSitemapDepth });
   const queue = new CrawlQueue();
+  const accounting = { discovered: 0, queued: 0, fetched: 0, extracted: 0, rejected: { normalization: 0, duplicateOrDepth: 0, robots: 0, quality: 0, fetchOrExtraction: 0 } };
   const add = (url: string, depth: number) => {
+    accounting.discovered++;
     const normalized = normalizeUrl(url, origin, config.maxQueryParameters);
-    if (normalized) queue.add(normalized, depth, config.maxDepth);
+    if (!normalized) { accounting.rejected.normalization++; return; }
+    const before = queue.length;
+    queue.add(normalized, depth, config.maxDepth);
+    if (queue.length > before) accounting.queued++;
+    else accounting.rejected.duplicateOrDepth++;
   };
   add(root.toString(), 0);
   for (const url of sitemap.urls) add(url, 0);
@@ -48,9 +54,10 @@ export async function crawlWebsite(input: string): Promise<CrawledPage[]> {
     const item = queue.take()!;
     const url = await assertSafeUrl(item.url, origin);
     const pageRobots = await readRobots(origin, url.pathname);
-    if (!pageRobots.allowed) continue;
+    if (!pageRobots.allowed) { accounting.rejected.robots++; continue; }
     try {
       const { body } = await fetchSafe(url.toString(), origin);
+      accounting.fetched++;
       let extracted = extractHtmlContent(body, url.toString());
       if (!hasMeaningfulContent(extracted.text, config.minContentCharacters) && renderer && renderedPages < rendering.maxPages) {
         try {
@@ -72,19 +79,23 @@ export async function crawlWebsite(input: string): Promise<CrawledPage[]> {
           console.warn(JSON.stringify({ event: "ingestion_rendering_fallback", attempted: true, navigationSucceeded: false, reason: error instanceof Error ? error.message.slice(0, 120) : "render_failed" }));
         }
       }
-      if (hasMeaningfulContent(extracted.text, config.minContentCharacters))
+      if (hasMeaningfulContent(extracted.text, config.minContentCharacters)) {
+        accounting.extracted++;
         pages.push({ url: url.toString(), title: extracted.title, text: extracted.text, metadata: { ...extracted.metadata, headings: extracted.headings, quality: extracted.quality } });
+      } else accounting.rejected.quality++;
       for (const link of discoverSameOriginLinks(body, url.toString(), origin, config.maxQueryParameters)) add(link, item.depth + 1);
       const $ = cheerio.load(body);
       const feedLinks = $("link[rel='alternate']").map((_, el) => $(el).attr("href") || "").get().filter(Boolean).map((href) => new URL(href, url).toString());
       const feeds = await discoverFeedUrls(feedLinks, origin, config.maxFeedItems);
       for (const feedUrl of feeds.urls) add(feedUrl, item.depth + 1);
     } catch {
+      accounting.rejected.fetchOrExtraction++;
       // Individual page failures do not abort the crawl.
     }
     if (config.delayMs) await new Promise((resolve) => setTimeout(resolve, config.delayMs));
   }
   } finally {
+    console.info(JSON.stringify({ event: "crawl_discovery_summary", ...accounting, remainingQueued: queue.length, config }));
     await renderer?.close?.();
   }
   return pages;

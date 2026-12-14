@@ -28,7 +28,14 @@ export async function GET() {
       "catch(err){console.error('[widget] fetch error',err);wait.textContent=",
     );
 
-  return new Response(debugScript, {
+  const polishedScript = debugScript
+    .replace("var q=i.value.trim();", "if(f.dataset.pending)return;var q=i.value.trim();")
+    .replace("add(q,'u');", "f.dataset.pending='true';var send=f.querySelector('button');send.disabled=true;i.disabled=true;send.textContent='…';f.setAttribute('aria-busy','true');add(q,'u');")
+    .replace("wait.textContent='Thinking...';", "wait.textContent='Thinking…';wait.setAttribute('role','status');")
+    .replace("wait.remove();if(!r.ok)throw Error();", "if(!r.ok)throw Error();wait.remove();")
+    .replace("Please try again.'}}", "Please try again.';i.value=q;}finally{delete f.dataset.pending;send.disabled=false;i.disabled=false;send.textContent='→';f.setAttribute('aria-busy','false');i.focus();}}")
+    .replace("</style>", ".send:disabled{opacity:.55;cursor:wait}.x{animation:message-in .18s ease-out}@keyframes message-in{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}@media(prefers-reduced-motion:reduce){.x{animation:none}}</style>");
+  return new Response(polishedScript, {
     headers: {
       "Content-Type": "application/javascript; charset=utf-8",
       "Cache-Control": "no-store",
