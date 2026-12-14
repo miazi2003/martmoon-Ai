@@ -1,8 +1,8 @@
-import Link from "next/link";
 import { connection } from "next/server";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { WebsiteManager } from "./website-manager";
+import { WebsitesLive } from "./websites-live";
 
 export const instant = false;
 
@@ -27,7 +27,8 @@ export default async function WebsitesPage() {
         </div>
       </header>
       <WebsiteManager />
-      {websites.length ? (
+      <WebsitesLive initial={websites.map((site) => ({ ...site, documents: site._count.documents, conversations: site._count.conversations }))} />
+      {/* {websites.length ? (
         <div className="cards-grid">
           {websites.map((site) => (
             <Link
@@ -57,7 +58,7 @@ export default async function WebsitesPage() {
             <p>Add a website above to begin indexing content.</p>
           </div>
         </div>
-      )}
+      )} */}
     </>
   );
 }

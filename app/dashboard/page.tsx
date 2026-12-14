@@ -2,6 +2,7 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
+import { DashboardLive } from "./dashboard-live";
 
 export const instant = false;
 
@@ -40,6 +41,8 @@ export default async function DashboardPage() {
           Add website
         </Link>
       </header>
+      <DashboardLive initialStats={{ websites: websites.length, documents, conversations, messages: 0 }} initialWebsites={websites.map((site) => ({ id: site.id, name: site.name, status: site.status, documents: site._count.documents, conversations: site._count.conversations }))} />
+      {/*
       <div className="stats-grid">
         <Stat label="Websites" value={websites.length} />
         <Stat label="Indexed chunks" value={documents} />
@@ -80,34 +83,7 @@ export default async function DashboardPage() {
             href="/dashboard/websites"
           />
         )}
-      </section>
+      </section> */}
     </>
-  );
-}
-function Stat({ label, value }: { label: string; value: number }) {
-  return (
-    <div className="stat">
-      <span>{label}</span>
-      <strong>{value}</strong>
-    </div>
-  );
-}
-function Empty({
-  title,
-  body,
-  href,
-}: {
-  title: string;
-  body: string;
-  href: string;
-}) {
-  return (
-    <div className="empty">
-      <h3>{title}</h3>
-      <p>{body}</p>
-      <Link href={href} className="button secondary">
-        Get started
-      </Link>
-    </div>
   );
 }

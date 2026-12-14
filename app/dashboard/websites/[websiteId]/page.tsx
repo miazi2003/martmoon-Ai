@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth/session";
 import { WebsiteActions } from "./website-actions";
+import { WebsiteLive } from "./website-live";
 import { createWidgetToken } from "@/lib/widget/token";
 
 export const instant = false;
@@ -40,6 +41,7 @@ export default async function WebsiteDetail({
         </div>
         <WebsiteActions websiteId={website.id} />
       </header>
+      <WebsiteLive initial={{ id: website.id, name: website.name, url: website.url, status: website.status, lastCrawledAt: website.lastCrawledAt?.toISOString() || null, counts: website._count, crawlJobs: website.crawlJobs.map((job) => ({ ...job, createdAt: job.createdAt.toISOString(), completedAt: job.completedAt?.toISOString() || null })) }} />
       <div className="stats-grid">
         <div className="stat">
           <span>Indexed chunks</span>
