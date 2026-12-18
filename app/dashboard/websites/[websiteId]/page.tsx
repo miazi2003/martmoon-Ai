@@ -6,6 +6,7 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { WebsiteActions } from "./website-actions";
 import { WebsiteLive } from "./website-live";
 import { createWidgetToken } from "@/lib/widget/token";
+import { getPublicAppUrl } from "@/lib/app-url";
 
 export const instant = false;
 
@@ -27,7 +28,7 @@ export default async function WebsiteDetail({
   });
   if (!website) notFound();
   const widgetToken = createWidgetToken(website.id, user.id);
-  const embedCode = `<script src="${process.env.NEXT_PUBLIC_APP_URL || "https://your-app.example.com"}/widget.js" data-website-id="${website.id}" data-token="${widgetToken}" defer></script>`;
+  const embedCode = `<script src="${getPublicAppUrl()}/widget.js" data-website-id="${website.id}" data-token="${widgetToken}" defer></script>`;
   return (
     <>
       <Link href="/dashboard/websites" className="back">

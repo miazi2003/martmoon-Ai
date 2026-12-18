@@ -1,4 +1,5 @@
 import { AIConfigurationError } from "./errors";
+import net from "node:net";
 
 export type AIChatProviderName = "gemini" | "freellmapi";
 
@@ -9,6 +10,24 @@ function required(name: string): string {
       `Missing required AI configuration: ${name}`,
     );
   return value;
+}
+
+function freeLlmBaseUrl() {
+  const value = process.env.FREELLMAPI_BASE_URL?.trim() || "https://freellmapi.co/v1";
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new AIConfigurationError("FREELLMAPI_BASE_URL must be an absolute HTTP(S) URL");
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:")
+    throw new AIConfigurationError("FREELLMAPI_BASE_URL must use HTTP or HTTPS");
+  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  const ipv4Loopback = net.isIP(hostname) === 4 && hostname.startsWith("127.");
+  const localHost = hostname === "localhost" || hostname.endsWith(".localhost") || hostname === "::1" || ipv4Loopback;
+  if (process.env.NODE_ENV === "production" && (url.protocol !== "https:" || localHost))
+    throw new AIConfigurationError("FREELLMAPI_BASE_URL must be an externally reachable HTTPS endpoint in production");
+  return value.replace(/\/$/, "");
 }
 
 export function getChatProviderName(): AIChatProviderName {
@@ -31,9 +50,7 @@ export function getGeminiConfig() {
 export function getFreeLLMAPIConfig() {
   return {
     apiKey: required("FREELLMAPI_API_KEY"),
-    baseUrl: (
-      process.env.FREELLMAPI_BASE_URL?.trim() || "https://freellmapi.co/v1"
-    ).replace(/\/$/, ""),
+    baseUrl: freeLlmBaseUrl(),
     model: process.env.FREELLMAPI_CHAT_MODEL?.trim() || "auto",
   };
 }
@@ -41,9 +58,7 @@ export function getFreeLLMAPIConfig() {
 export function getEmbeddingConfig() {
   return {
     apiKey: required("FREELLMAPI_API_KEY"),
-    baseUrl: (
-      process.env.FREELLMAPI_BASE_URL?.trim() || "https://freellmapi.co/v1"
-    ).replace(/\/$/, ""),
+    baseUrl: freeLlmBaseUrl(),
     model: required("AI_EMBEDDING_MODEL"),
   };
 }
