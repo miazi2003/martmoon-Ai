@@ -29,6 +29,8 @@ export type EmbeddingResponse = {
   provider: string;
 };
 
+export type EmbeddingTaskType = "RETRIEVAL_DOCUMENT" | "RETRIEVAL_QUERY";
+
 export interface ChatProvider {
   readonly name: string;
   readonly model: string;
@@ -39,5 +41,5 @@ export interface EmbeddingProvider {
   readonly name: string;
   readonly model: string;
   readonly dimensions?: number;
-  embed(text: string): Promise<EmbeddingResponse>;
+  embed(text: string, signal?: AbortSignal, taskType?: EmbeddingTaskType): Promise<EmbeddingResponse>;
 }

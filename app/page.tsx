@@ -29,6 +29,9 @@ export default function Home() {
           <Link href="/register" className="button">
             Create your workspace
           </Link>
+          <Link href="/demo" className="text-link">
+            Try the live demo →
+          </Link>
           <Link href="/login" className="text-link">
             Sign in →
           </Link>

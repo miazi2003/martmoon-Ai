@@ -1,5 +1,5 @@
 import { Prisma } from "../../generated/prisma/client";
-import { FreeLLMAPIEmbeddingProvider } from "../ai/embeddings/freellmapi";
+import { GeminiEmbeddingProvider } from "../ai/embeddings/gemini";
 import { prisma } from "../db";
 import { logChatDiagnostic } from "../observability/diagnostics";
 
@@ -51,12 +51,12 @@ export async function retrieveRelevantChunks(
     select: { id: true },
   });
   if (!website) throw new Error("Website not found");
-  const embeddingProvider = new FreeLLMAPIEmbeddingProvider();
+  const embeddingProvider = new GeminiEmbeddingProvider();
   if (embeddingProvider.model !== EMBEDDING_MODEL)
     throw new Error("Embedding model mismatch");
   let embedding;
   try {
-    embedding = await embeddingProvider.embed(normalizedQuery);
+    embedding = await embeddingProvider.embed(normalizedQuery, undefined, "RETRIEVAL_QUERY");
   } catch (error) {
     if (options.requestId)
       logChatDiagnostic("query_embedding", options.requestId, error, {

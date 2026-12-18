@@ -86,7 +86,7 @@ export async function recoverExpiredCrawlJobs(now = new Date(), limit = 25) {
     WITH expired AS (
       SELECT "id" FROM "CrawlJob"
       WHERE "status" = 'RUNNING'::"CrawlStatus"
-        AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= ${now})
+        AND ("leaseExpiresAt" IS NULL OR "leaseExpiresAt" <= ${now}::timestamp(3))
       ORDER BY "leaseExpiresAt" ASC NULLS FIRST
       FOR UPDATE SKIP LOCKED
       LIMIT ${limit}
@@ -94,10 +94,10 @@ export async function recoverExpiredCrawlJobs(now = new Date(), limit = 25) {
     UPDATE "CrawlJob" AS job
     SET "attempts" = job."attempts" + 1,
         "status" = CASE WHEN job."attempts" + 1 >= job."maxAttempts" THEN 'FAILED'::"CrawlStatus" ELSE 'QUEUED'::"CrawlStatus" END,
-        "completedAt" = CASE WHEN job."attempts" + 1 >= job."maxAttempts" THEN ${now} ELSE NULL END,
+        "completedAt" = CASE WHEN job."attempts" + 1 >= job."maxAttempts" THEN ${now}::timestamp(3) ELSE NULL END,
         "errorMessage" = CASE WHEN job."attempts" + 1 >= job."maxAttempts" THEN 'Worker lease expired after maximum attempts' ELSE 'Worker execution expired; retry scheduled' END,
         "nextRetryAt" = CASE WHEN job."attempts" + 1 >= job."maxAttempts" THEN NULL
-          ELSE ${now} + (LEAST(300000, 5000 * POWER(2, GREATEST(0, job."attempts"))) * INTERVAL '1 millisecond') END,
+          ELSE ${now}::timestamp(3) + (LEAST(300000, 5000 * POWER(2, GREATEST(0, job."attempts"))) * INTERVAL '1 millisecond') END,
         "leaseToken" = NULL, "leaseExpiresAt" = NULL, "heartbeatAt" = NULL
     FROM expired
     WHERE job."id" = expired."id"

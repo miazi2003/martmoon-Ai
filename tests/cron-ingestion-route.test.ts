@@ -9,8 +9,7 @@ const testSecret = `cron-test-${"x".repeat(40)}`;
 const originalEnvironment = {
   CRON_SECRET: process.env.CRON_SECRET,
   DATABASE_URL: process.env.DATABASE_URL,
-  FREELLMAPI_API_KEY: process.env.FREELLMAPI_API_KEY,
-  AI_EMBEDDING_MODEL: process.env.AI_EMBEDDING_MODEL,
+  GOOGLE_API_KEY: process.env.GOOGLE_API_KEY,
 };
 const batchResult = {
   claimed: 1,
@@ -35,8 +34,7 @@ describe("secured ingestion Cron route", () => {
   beforeEach(() => {
     process.env.CRON_SECRET = testSecret;
     process.env.DATABASE_URL = "postgresql://placeholder.invalid/app";
-    process.env.FREELLMAPI_API_KEY = "test-provider-key";
-    process.env.AI_EMBEDDING_MODEL = "gemini-embedding-001";
+    process.env.GOOGLE_API_KEY = "test-google-key";
     processWorkerBatch.mockReset().mockResolvedValue(batchResult);
   });
 

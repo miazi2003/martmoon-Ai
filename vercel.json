@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "ingestion-queue-poll": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/cron/ingestion",
+      "requestMethod": "POST"
+    }
+  }
+}

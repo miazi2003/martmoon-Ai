@@ -1,7 +1,6 @@
 import * as cheerio from "cheerio";
 import { Prisma } from "../../generated/prisma/client";
-import { FreeLLMAPIEmbeddingProvider } from "../ai/embeddings/freellmapi";
-import { validateEmbeddingVector } from "../ai/embeddings/freellmapi";
+import { GeminiEmbeddingProvider, validateEmbeddingVector } from "../ai/embeddings/gemini";
 import { logEmbeddingDiagnostic } from "../observability/diagnostics";
 import { checkpointChunkDocument, checkpointChunkEmbedding, checkpointCompletedTask, checkpointRobotsPolicy, checkpointSkippedTask, finalizeDrainedCrawlJob, getNextCrawlTask, seedCrawlJob, skipRemainingDiscoveryTasks, type CrawlTaskInput } from "./checkpoint";
 import type { ClaimedCrawlJob } from "./jobs";
@@ -144,7 +143,7 @@ async function taskForChunk(job: ClaimedCrawlJob, task: { id: string; url: strin
   const existing = await prisma.document.findFirst({ where: { websiteId: job.websiteId, contentHash: task.contentHash, chunkIndex: task.chunkIndex }, select: { id: true } });
   let input: Parameters<typeof checkpointChunkDocument>[3];
   if (!existing) {
-    const embeddingProvider = new FreeLLMAPIEmbeddingProvider();
+    const embeddingProvider = new GeminiEmbeddingProvider();
     let embedding: number[] | null = null;
     if (task.embeddingModel === embeddingProvider.model && Array.isArray(task.embedding)) {
       try { embedding = validateEmbeddingVector(task.embedding, 3072); } catch { embedding = null; }
@@ -152,7 +151,7 @@ async function taskForChunk(job: ClaimedCrawlJob, task: { id: string; url: strin
     if (!embedding) {
       let vectorFromProvider: number[];
       try {
-        const response = await embeddingProvider.embed(task.content, budget.signal);
+        const response = await embeddingProvider.embed(task.content, budget.signal, "RETRIEVAL_DOCUMENT");
         if (response.vector.length !== 3072) throw new PermanentIngestionError("Embedding dimension mismatch");
         vectorFromProvider = validateEmbeddingVector(response.vector, 3072);
       } catch (error) {

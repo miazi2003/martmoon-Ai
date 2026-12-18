@@ -5,7 +5,7 @@ import {
   AIProviderError,
   classifyProviderError,
 } from "../lib/ai/errors";
-import { validateEmbeddingVector } from "../lib/ai/embeddings/freellmapi";
+import { validateEmbeddingVector } from "../lib/ai/embeddings/gemini";
 import { chunkText, extractContent } from "../lib/ingestion/content";
 import { assertSafeUrl } from "../lib/ingestion/url-safety";
 
@@ -31,6 +31,10 @@ describe("AI provider configuration", () => {
     process.env.AI_CHAT_PROVIDER = "unknown";
     expect(() => getChatProviderName()).toThrow(AIConfigurationError);
     delete process.env.AI_CHAT_PROVIDER;
+  });
+  it("accepts Gemini as the only configured chat provider", () => {
+    process.env.AI_CHAT_PROVIDER = "gemini";
+    expect(getChatProviderName()).toBe("gemini");
   });
   it("does not include credentials in provider errors", () =>
     expect(new AIProviderError("request failed", "test").message).not.toContain(
@@ -62,16 +66,16 @@ describe("AI provider configuration", () => {
 });
 
 describe("embedding validation", () => {
-  it("accepts finite numeric vectors", () =>
-    expect(validateEmbeddingVector([0.1, -0.2])).toEqual([0.1, -0.2]));
   it("rejects invalid values and dimensions", () => {
     expect(() => validateEmbeddingVector([0.1, Number.NaN])).toThrow(
       AIProviderError,
     );
     expect(() => validateEmbeddingVector([1, 2], 3)).toThrow(AIProviderError);
   });
-  it("enforces the configured fixed dimension", () =>
-    expect(validateEmbeddingVector([1, 2, 3], 3)).toEqual([1, 2, 3]));
+  it("enforces exactly 3072 finite values", () => {
+    expect(validateEmbeddingVector(Array(3072).fill(1))).toHaveLength(3072);
+    expect(() => validateEmbeddingVector([1, 2, 3])).toThrow(AIProviderError);
+  });
 });
 
 describe("content processing", () => {

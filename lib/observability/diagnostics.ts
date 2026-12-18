@@ -43,7 +43,7 @@ export function logEmbeddingDiagnostic(jobId: string, model: string, stage: stri
   console.error(JSON.stringify({
     event: "embedding_diagnostic",
     jobId,
-    provider: value?.provider === "freellmapi" ? "freellmapi" : "unknown",
+    provider: value?.provider === "gemini" ? "gemini" : "unknown",
     model: sanitizeMessage(model),
     stage,
     category: typeof value?.category === "string" ? value.category : "unexpected",

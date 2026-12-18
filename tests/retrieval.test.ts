@@ -7,8 +7,8 @@ vi.mock("../lib/db", () => ({
 }));
 
 const embed = vi.fn();
-vi.mock("../lib/ai/embeddings/freellmapi", () => ({
-  FreeLLMAPIEmbeddingProvider: class {
+vi.mock("../lib/ai/embeddings/gemini", () => ({
+  GeminiEmbeddingProvider: class {
     model = "gemini-embedding-001";
     embed = embed;
   },

@@ -37,7 +37,33 @@ export async function POST(request: Request) {
   try {
     const result = await processWorkerBatch(CRON_BATCH_OPTIONS);
     return Response.json({ ok: true, ...result });
-  } catch {
+  } catch (error) {
+    const diagnostic = error && typeof error === "object"
+      ? (() => {
+          const metadata = "meta" in error && error.meta && typeof error.meta === "object" ? error.meta : undefined;
+          const adapterError = metadata && "driverAdapterError" in metadata && metadata.driverAdapterError && typeof metadata.driverAdapterError === "object"
+            ? metadata.driverAdapterError
+            : undefined;
+          const databaseCause = adapterError && "cause" in adapterError && adapterError.cause && typeof adapterError.cause === "object"
+            ? adapterError.cause
+            : undefined;
+          const errorMessage = "message" in error && typeof error.message === "string" ? error.message : "";
+          return {
+          name: "name" in error && typeof error.name === "string" ? error.name : "UnknownError",
+          code: "code" in error && typeof error.code === "string" ? error.code : undefined,
+          metadataKeys: metadata ? Object.keys(metadata) : [],
+          databaseCode: metadata && "code" in metadata && (typeof metadata.code === "string" || typeof metadata.code === "number")
+            ? String(metadata.code)
+            : adapterError && "code" in adapterError && (typeof adapterError.code === "string" || typeof adapterError.code === "number")
+              ? String(adapterError.code)
+              : databaseCause && "originalCode" in databaseCause && typeof databaseCause.originalCode === "string"
+                ? databaseCause.originalCode
+                : undefined,
+          sqlState: errorMessage.match(/Code:\s*([A-Z0-9_-]{1,12})\b/i)?.[1],
+          };
+        })()
+      : { name: "UnknownError", metadataKeys: [] };
+    console.error("Ingestion cron batch failed", diagnostic);
     return Response.json({ error: "Ingestion batch failed" }, { status: 500 });
   }
 }

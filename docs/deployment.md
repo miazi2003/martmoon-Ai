@@ -3,8 +3,8 @@
 ## Architecture
 
 The Next.js application and bounded ingestion processor run on Vercel. Ingestion
-requests create durable `CrawlJob` rows; the secured Cron route processes at most
-one job and one checkpointed work unit per POST by calling the existing
+requests create durable `CrawlJob` rows; the secured Schedule path processes at
+most one job and one checkpointed work unit per POST by calling the existing
 `processWorkerBatch()` implementation. PostgreSQL `FOR UPDATE SKIP LOCKED`, job
 leases, checkpoints, and retry handling remain the concurrency and recovery
 mechanisms. No separate worker service or external queue is required.
@@ -12,15 +12,11 @@ mechanisms. No separate worker service or external queue is required.
 The route is `POST /api/cron/ingestion`, has a 60-second Vercel Function limit,
 and uses a 58-second worker batch budget with an 8-second shutdown margin. If a
 request is interrupted, existing job checkpoints and lease recovery allow work
-to continue on a later invocation.
-
-No scheduled entry is included in `vercel.json`. The endpoint remains manually
-triggerable for demos. Vercel's legacy Cron configuration calls routes with GET,
-which is intentionally unsupported here because this endpoint accepts POST
-only. Vercel documents Hobby Cron as at most once per day; do not treat it as a
-frequent queue poller. If recurring execution is needed later, choose a supported
-Vercel scheduling mechanism and preserve POST authentication and bounded
-execution.
+to continue on a later invocation. `vercel.json` schedules this path every 15
+minutes using Vercel Schedules; the path checks the configured `CRON_SECRET`
+before processing. Hobby runs the schedule within a 15-minute jitter window and
+includes up to 5,000 schedule runs per billing period. Manual POST triggering
+remains available for demos.
 
 ## Vercel project setup
 
@@ -48,19 +44,15 @@ placeholders only.
 | `WIDGET_TOKEN_SECRET` | Required for website-scoped widget tokens; use a different random value of at least 32 characters. |
 | `CRON_SECRET` | Required by the ingestion route; use an independent random value of at least 32 characters. Never put it in client code. |
 | `NEXT_PUBLIC_APP_URL` | Required in production. Set the canonical public HTTPS origin, such as `https://app.example.com`; production rejects missing, HTTP, and localhost values. |
-| `AI_CHAT_PROVIDER` | `gemini` or `freellmapi`; defaults to `gemini`. |
-| `GOOGLE_API_KEY` | Required when `AI_CHAT_PROVIDER=gemini`. |
+| `AI_CHAT_PROVIDER` | Must be `gemini`; defaults to `gemini`. |
+| `GOOGLE_API_KEY` | Required for both Gemini chat and embeddings. |
 | `AI_CHAT_MODEL` | Optional Gemini model override; the code's default is used when unset. |
-| `FREELLMAPI_API_KEY` | Required for embeddings and when FreeLLMAPI is the chat provider. |
-| `FREELLMAPI_BASE_URL` | Optional; must point to an externally reachable HTTPS endpoint in production. The adapter calls `POST {baseUrl}/embeddings` with OpenAI-compatible `model` and `input` fields and reads `data[0].embedding`. A local `127.0.0.1` service cannot be reached from Vercel. |
-| `FREELLMAPI_CHAT_MODEL` | Optional chat model override when using FreeLLMAPI. |
-| `AI_EMBEDDING_MODEL` | Required. Keep `gemini-embedding-001` to match the existing `vector(3072)` column. The project does not change the configured model or dimensions. |
-
-The production embedding adapter expects an OpenAI-compatible embeddings
-endpoint. Configure a production-reachable provider URL and verify that the
-provider account supports this request and returns 3072-dimensional vectors
-before the demo. No provider request or credential validation is performed at
-build time.
+| `PORTFOLIO_DEMO_WEBSITE_ID` | Optional website ID for the public `/demo` chat page. |
+| `PORTFOLIO_DEMO_USER_ID` | Optional owner user ID paired with the demo website. Requests are scoped to this pair. |
+Chat and document/query embeddings use Google's Gemini API and the same
+`GOOGLE_API_KEY`. The embedding model and 3072 dimensions are fixed in code to
+match the existing vector column. No provider request or credential validation
+is performed at build time.
 
 ## Prisma Postgres and migrations
 
@@ -107,9 +99,7 @@ not use dashboard cookies or user authentication.
 3. Set independent production values for `SESSION_SECRET`,
    `WIDGET_TOKEN_SECRET`, and `CRON_SECRET`; set the public HTTPS
    `NEXT_PUBLIC_APP_URL`.
-4. Configure the selected chat provider's server-side key and verify the
-   FreeLLMAPI embedding endpoint is externally reachable and returns the
-   configured 3072-dimensional embedding model.
+4. Configure `GOOGLE_API_KEY` for Gemini chat and embeddings.
 5. Deploy the Vercel project and confirm the dashboard loads over HTTPS.
 6. Add a website in the dashboard and start ingestion. Confirm the job appears
    as queued/running and dashboard polling updates its lifecycle.

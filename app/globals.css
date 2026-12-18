@@ -15,6 +15,17 @@
 .brand, .brand-label { display: inline-flex; align-items: center; }
 .brand-logo { width: 36px; height: 36px; flex-shrink: 0; object-fit: cover; border-radius: 7px; margin-right: 9px; }
 
+.demo-hero { position: relative; z-index: 1; max-width: 760px; padding: 10vh 0 12vh; }
+.demo-hero h1 { max-width: 680px; font-size: clamp(2.3rem, 6vw, 4.2rem); line-height: 1.04; letter-spacing: -.055em; margin: 0 0 18px; }
+.demo-chat { margin: 32px 0; }
+.demo-chat-form { display: grid; gap: 16px; }
+.demo-question { min-height: 100px; resize: vertical; }
+.demo-chat-response { margin-top: 18px; }
+.demo-chat-answer { font-size: 1.08rem; line-height: 1.7; }
+.demo-chat-source { color: var(--muted); font-size: .84rem; }
+.demo-chat-source a { color: var(--pine); text-decoration: underline; }
+.demo-chat-error { color: var(--danger); }
+
 .skeleton { background: var(--line); position: relative; overflow: hidden; border-radius: 3px; }
 .skeleton::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, var(--surface), transparent); opacity: .5; transform: translateX(-100%); animation: skeleton-shimmer 1.7s ease-in-out infinite; }
 .skeleton-label { width: 110px; height: 16px; margin: 8px 0; }

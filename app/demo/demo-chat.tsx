@@ -1,0 +1,71 @@
+"use client";
+
+import { useState } from "react";
+
+type ChatResult = {
+  conversationId: string;
+  answer: string;
+  provider: string;
+  model: string;
+  sources: string[];
+};
+
+export function DemoChat() {
+  const [question, setQuestion] = useState("");
+  const [conversationId, setConversationId] = useState<string>();
+  const [result, setResult] = useState<ChatResult>();
+  const [error, setError] = useState<string>();
+  const [pending, setPending] = useState(false);
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending || !question.trim()) return;
+    setPending(true);
+    setError(undefined);
+    try {
+      const response = await fetch("/api/demo/chat", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ question, conversationId }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || "Demo chat is temporarily unavailable");
+      setResult(body as ChatResult);
+      setConversationId(body.conversationId);
+      setQuestion("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Demo chat is temporarily unavailable");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <section className="panel demo-chat" aria-label="Example Domain chatbot demo">
+      <form className="demo-chat-form" onSubmit={submit}>
+        <label className="field-group">
+          <span className="field-label">Ask about Example Domain</span>
+          <textarea
+            className="field demo-question"
+            value={question}
+            onChange={(event) => setQuestion(event.target.value)}
+            maxLength={2_000}
+            required
+            placeholder="What is this domain intended for?"
+          />
+        </label>
+        <button className="button" type="submit" disabled={pending || !question.trim()}>
+          {pending ? "Thinking…" : "Ask the assistant"}
+        </button>
+      </form>
+      <div aria-live="polite" className="demo-chat-response">
+        {error && <p className="demo-chat-error">{error}</p>}
+        {result && <>
+          <p className="eyebrow">{result.provider} · {result.model}</p>
+          <p className="demo-chat-answer">{result.answer}</p>
+          {result.sources.length > 0 && <p className="demo-chat-source">Source: <a href={result.sources[0]} target="_blank" rel="noreferrer">{new URL(result.sources[0]).hostname}</a></p>}
+        </>}
+      </div>
+    </section>
+  );
+}

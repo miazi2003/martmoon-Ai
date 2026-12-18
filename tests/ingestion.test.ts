@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({ tasks: [] as Array<Record<string, unknown>>, pagesFound: 0, pagesCrawled: 0, documents: new Set<string>(), robotsRules: null as unknown, failCheckpointOnce: false, failEmbeddingCheckpointOnce: false }));
 const { websiteFindFirst, taskCount, documentFindFirst, embed, fetchSafe, readRobots } = vi.hoisted(() => ({ websiteFindFirst: vi.fn(), taskCount: vi.fn(), documentFindFirst: vi.fn(), embed: vi.fn(), fetchSafe: vi.fn(), readRobots: vi.fn() }));
 vi.mock("../lib/db", () => ({ prisma: { website: { findFirst: websiteFindFirst }, crawlTask: { count: taskCount }, crawlJob: { findUnique: vi.fn(async () => ({ pagesCrawled: state.pagesCrawled, pagesFound: state.pagesFound, robotsRules: state.robotsRules })) }, document: { findFirst: documentFindFirst } } }));
-vi.mock("../lib/ai/embeddings/freellmapi", () => ({ FreeLLMAPIEmbeddingProvider: class { model = "test"; embed = embed; }, validateEmbeddingVector: (value: number[]) => value }));
+vi.mock("../lib/ai/embeddings/gemini", () => ({ GeminiEmbeddingProvider: class { model = "test"; embed = embed; }, validateEmbeddingVector: (value: number[]) => value }));
 vi.mock("../lib/ingestion/fetch-safe", () => ({ fetchSafe }));
 vi.mock("../lib/ingestion/robots", () => ({ readRobots, allowsByRobots: vi.fn((rules: Array<{ allow: boolean; path: string }>, path: string) => {
   const matching = rules.filter((rule) => path.startsWith(rule.path));

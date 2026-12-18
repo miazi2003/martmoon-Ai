@@ -54,6 +54,7 @@ describe("durable ingestion job coordination", () => {
     expect(sql).toContain("FOR UPDATE SKIP LOCKED");
     expect(sql).toContain("POWER");
     expect(sql).toContain("maxAttempts");
+    expect(sql.match(/::timestamp\(3\)/g)).toHaveLength(3);
     expect(websiteUpdateMany).toHaveBeenCalledOnce();
     expect(websiteUpdateMany).toHaveBeenCalledWith({ where: { id: "s2", userId: "u2", status: "CRAWLING" }, data: { status: "ERROR" } });
   });

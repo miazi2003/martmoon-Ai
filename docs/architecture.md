@@ -9,7 +9,7 @@ flowchart LR
   Crawl --> Extract[Cheerio extraction/chunking]
   Extract -. insufficient static content .-> Browser[Opt-in Playwright worker]
   Browser --> Extract
-  Extract --> Embed[FreeLLMAPI embeddings]
+  Extract --> Embed[Gemini embeddings]
   Embed --> PG[(PostgreSQL + pgvector)]
   Widget --> Chat[Chat API]
   API[Direct API] --> Chat
@@ -17,7 +17,7 @@ flowchart LR
   Chat --> EmbedQ[Query embedding]
   EmbedQ --> PG
   PG --> Context[Scoped context]
-  Context --> LLM[Gemini/FreeLLMAPI chat]
+  Context --> LLM[Gemini chat]
   LLM --> Chat
 ```
 
@@ -25,8 +25,9 @@ Tenant boundaries are enforced by user ownership of websites, API-key scope,
 widget-token scope, and `userId + websiteId` retrieval filters. Prisma handles
 relational queries; parameterized raw SQL is used for pgvector and counters.
 
-The crawler runs in the current server process after a job is created. It is
-not a durable queue and can be interrupted by a process restart.
+The crawler runs in bounded Vercel Function batches dispatched by Vercel
+Schedules. Durable CrawlJob rows, checkpoints, and leases let later invocations
+resume interrupted work without a separate worker service.
 
 Browser rendering is opt-in and disabled by default. Local Playwright rendering
 uses a bounded DOM-stability and network-quiet settle phase before capturing
