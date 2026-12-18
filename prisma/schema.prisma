@@ -22,6 +22,19 @@ enum CrawlStatus {
   CANCELLED
 }
 
+enum CrawlTaskKind {
+  PAGE
+  SITEMAP
+  FEED
+  CHUNK
+}
+
+enum CrawlTaskStatus {
+  PENDING
+  COMPLETED
+  SKIPPED
+}
+
 enum MessageRole {
   USER
   ASSISTANT
@@ -146,12 +159,40 @@ model CrawlJob {
   pagesFound   Int         @default(0)
   pagesCrawled Int         @default(0)
   errorMessage String?
+  robotsRules  Json?
+  tasks        CrawlTask[]
   createdAt    DateTime    @default(now())
   updatedAt    DateTime    @updatedAt
   website      Website     @relation(fields: [websiteId], references: [id], onDelete: Cascade)
 
   @@index([websiteId, status])
   @@index([createdAt])
+  @@index([status, nextRetryAt, createdAt])
+  @@index([status, leaseExpiresAt])
+}
+
+model CrawlTask {
+  id          String          @id @default(cuid())
+  jobId       String
+  kind        CrawlTaskKind
+  status      CrawlTaskStatus @default(PENDING)
+  url         String
+  depth       Int             @default(0)
+  chunkIndex  Int             @default(0)
+  content     String?
+  contentHash String?
+  title       String?
+  metadata    Json?
+  embedding   Json?
+  embeddingModel String?
+  errorMessage String?
+  completedAt DateTime?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  job         CrawlJob        @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, url, kind, chunkIndex])
+  @@index([jobId, status, createdAt])
 }
 
 model Conversation {

@@ -43,7 +43,7 @@ export class FreeLLMAPIEmbeddingProvider implements EmbeddingProvider {
     this.baseUrl = config.baseUrl;
   }
 
-  async embed(text: string): Promise<EmbeddingResponse> {
+  async embed(text: string, signal?: AbortSignal): Promise<EmbeddingResponse> {
     const response = await fetchWithTimeout(
       `${this.baseUrl}/embeddings`,
       {
@@ -53,6 +53,7 @@ export class FreeLLMAPIEmbeddingProvider implements EmbeddingProvider {
           Authorization: `Bearer ${this.apiKey}`,
         },
         body: JSON.stringify({ model: this.model, input: text }),
+        signal,
       },
       this.name,
     );

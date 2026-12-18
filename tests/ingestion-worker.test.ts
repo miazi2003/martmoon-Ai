@@ -1,64 +1,136 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ClaimedCrawlJob } from "../lib/ingestion/jobs";
-import { processClaimedJob, runWorker } from "../lib/ingestion/worker";
+import { PermanentIngestionError } from "../lib/ingestion/jobs";
+import { processClaimedJob, processWorkerBatch, runWorker, workerBatchConfigFromEnv, type WorkerDependencies } from "../lib/ingestion/worker";
 
 const job: ClaimedCrawlJob = { id: "job", websiteId: "site", userId: "tenant", leaseToken: "lease", attempts: 1, maxAttempts: 5 };
+function dependencies(overrides: Partial<WorkerDependencies> = {}): WorkerDependencies {
+  return {
+    claim: vi.fn().mockResolvedValue(null), heartbeat: vi.fn().mockResolvedValue(true), recoverExpired: vi.fn().mockResolvedValue(0),
+    fail: vi.fn().mockResolvedValue(true), process: vi.fn().mockResolvedValue({ state: "COMPLETED", workUnits: 1 }),
+    release: vi.fn().mockResolvedValue(true), sleep: vi.fn().mockResolvedValue(undefined), now: () => 0,
+    ...overrides,
+  };
+}
 
-describe("ingestion worker lifecycle", () => {
-  it("processes a claimed tenant-scoped job and renews its lease", async () => {
-    const ingest = vi.fn().mockResolvedValue({ documents: 1, pages: 1 });
-    const heartbeat = vi.fn().mockResolvedValue(true);
-    await processClaimedJob(job, { claim: vi.fn(), heartbeat, failExpired: vi.fn(), fail: vi.fn(), ingest, sleep: vi.fn() });
-    expect(ingest).toHaveBeenCalledWith("site", "tenant", "job", "lease", expect.any(Function));
-    expect(heartbeat).not.toHaveBeenCalled();
+describe("bounded ingestion worker", () => {
+  it("defaults to a batch budget that permits one bounded network or embedding unit", () => {
+    const original = process.env.INGESTION_WORKER_MAX_DURATION_MS;
+    delete process.env.INGESTION_WORKER_MAX_DURATION_MS;
+    try {
+      expect(workerBatchConfigFromEnv().maxDurationMs).toBe(60_000);
+      process.env.INGESTION_WORKER_MAX_DURATION_MS = "50000";
+      expect(workerBatchConfigFromEnv().maxDurationMs).toBe(60_000);
+    } finally {
+      if (original === undefined) delete process.env.INGESTION_WORKER_MAX_DURATION_MS;
+      else process.env.INGESTION_WORKER_MAX_DURATION_MS = original;
+    }
   });
 
-  it("records processing errors against the claimed job", async () => {
-    const error = new Error("crawl failed");
-    const fail = vi.fn().mockResolvedValue(true);
-    await processClaimedJob(job, { claim: vi.fn(), heartbeat: vi.fn(), failExpired: vi.fn(), fail, ingest: vi.fn().mockRejectedValue(error), sleep: vi.fn() });
-    expect(fail).toHaveBeenCalledWith(job, error);
+  it("processes no more than maxJobs and reports structured results", async () => {
+    const claim = vi.fn().mockResolvedValue(job);
+    const deps = dependencies({ claim });
+    const result = await processWorkerBatch({ maxJobs: 2, maxDurationMs: 120_000, minJobBudgetMs: 1, deadlineSafetyMs: 0 }, deps);
+    expect(result).toMatchObject({ claimed: 2, completed: 2, continued: 0, workUnits: 2, durationMs: 0 });
+    expect(claim).toHaveBeenCalledTimes(2);
   });
 
-  it("stops claiming after graceful shutdown", async () => {
+  it("does not claim a job when the execution deadline is too close", async () => {
+    const claim = vi.fn();
+    const result = await processWorkerBatch({ maxJobs: 3, maxDurationMs: 100, minJobBudgetMs: 59_999, deadlineSafetyMs: 1 }, dependencies({ claim }));
+    expect(claim).not.toHaveBeenCalled();
+    expect(result.claimed).toBe(0);
+  });
+
+  it("normalizes a direct 50 second override to the supported 60 second batch budget", async () => {
+    const claim = vi.fn().mockResolvedValueOnce(job);
+    const process = vi.fn(async (_job, budget) => {
+      expect(budget.shouldContinue(45_000)).toBe(true);
+      return { state: "CONTINUATION" as const, workUnits: 0 };
+    });
+    const deps = dependencies({ claim, process });
+    await processWorkerBatch({ maxJobs: 1, maxDurationMs: 50_000, minJobBudgetMs: 1 }, deps);
+    expect(claim).toHaveBeenCalledOnce();
+    expect(process).toHaveBeenCalledOnce();
+  });
+
+  it("uses the shutdown margin as part of the work-unit admission check", async () => {
+    let clock = 0;
+    const process = vi.fn(async (_job, budget) => {
+      clock = 10_000;
+      expect(budget.shouldContinue(45_001)).toBe(false);
+      expect(budget.shouldContinue(44_999)).toBe(true);
+      return { state: "CONTINUATION" as const, workUnits: 0 };
+    });
+    const deps = dependencies({ claim: vi.fn().mockResolvedValueOnce(job), process, now: () => clock });
+    await processWorkerBatch({ maxJobs: 1, maxDurationMs: 60_000, minJobBudgetMs: 1 }, deps);
+  });
+
+  it("releases a continuing batch without recording a failure attempt", async () => {
+    const deps = dependencies({ claim: vi.fn().mockResolvedValueOnce(job), process: vi.fn().mockResolvedValue({ state: "CONTINUATION", workUnits: 2 }) });
+    const result = await processWorkerBatch({ maxJobs: 1, maxDurationMs: 90_000, minJobBudgetMs: 1, deadlineSafetyMs: 0 }, deps);
+    expect(result.continued).toBe(1);
+    expect(deps.release).toHaveBeenCalledWith(job);
+    expect(deps.fail).not.toHaveBeenCalled();
+  });
+
+  it("records transient failures for retry and permanent failures terminally", async () => {
+    const transient = dependencies({ claim: vi.fn().mockResolvedValueOnce(job), process: vi.fn().mockRejectedValueOnce(new Error("network timeout")) });
+    const transientResult = await processWorkerBatch({ maxJobs: 1, maxDurationMs: 90_000, minJobBudgetMs: 1, deadlineSafetyMs: 0 }, transient);
+    expect(transientResult.retried).toBe(1);
+    expect(transient.fail).toHaveBeenCalledWith(job, expect.any(Error));
+
+    const permanentJob = { ...job, attempts: 0 };
+    const permanent = dependencies({ claim: vi.fn().mockResolvedValueOnce(permanentJob), process: vi.fn().mockRejectedValueOnce(new PermanentIngestionError("invalid configuration")) });
+    const permanentResult = await processWorkerBatch({ maxJobs: 1, maxDurationMs: 90_000, minJobBudgetMs: 1, deadlineSafetyMs: 0 }, permanent);
+    expect(permanentResult.failed).toBe(1);
+  });
+
+  it("stops claiming after graceful shutdown but finishes the active job", async () => {
     const controller = new AbortController();
     const claim = vi.fn().mockResolvedValueOnce(job);
-    const ingest = vi.fn(async () => { controller.abort(); return { documents: 1, pages: 1 }; });
-    await runWorker(controller.signal, { claim, heartbeat: vi.fn(), failExpired: vi.fn(), fail: vi.fn(), ingest, sleep: vi.fn() });
+    const process = vi.fn(async () => { controller.abort(); return { state: "COMPLETED" as const, workUnits: 1 }; });
+    const deps = dependencies({ claim, process });
+    await runWorker(controller.signal, deps);
     expect(claim).toHaveBeenCalledOnce();
-    expect(ingest).toHaveBeenCalledOnce();
+    expect(process).toHaveBeenCalledOnce();
   });
 
-  it("does not retry or fail a job after its lease is lost", async () => {
+  it("aborts active network work at the deadline and releases continuation without failure", async () => {
     vi.useFakeTimers();
     try {
-      const fail = vi.fn();
-      let finish!: () => void;
-      const ingest = vi.fn(() => new Promise<{ documents: number; pages: number }>((resolve) => { finish = () => resolve({ documents: 0, pages: 0 }); }));
-      const pending = processClaimedJob(job, { claim: vi.fn(), heartbeat: vi.fn().mockResolvedValue(false), failExpired: vi.fn(), fail, ingest, sleep: vi.fn() });
-      await vi.advanceTimersByTimeAsync(20_000);
-      finish();
-      await pending;
-      expect(fail).not.toHaveBeenCalled();
+      const process = vi.fn((_job, budget) => new Promise<{ state: "COMPLETED"; workUnits: number }>((_resolve, reject) => {
+        budget.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+      }));
+      const deps = dependencies({ process });
+      const pending = processClaimedJob(job, deps, { deadlineAt: 100, safetyMs: 0, maxWorkUnits: 1, signal: new AbortController().signal });
+      await vi.advanceTimersByTimeAsync(100);
+      await expect(pending).resolves.toMatchObject({ state: "CONTINUED" });
+      expect(deps.release).toHaveBeenCalledWith(job);
+      expect(deps.fail).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("allows lease expiry recovery after a simulated worker crash", async () => {
-    const controller = new AbortController();
-    const failExpired = vi.fn().mockResolvedValue(1);
-    const claim = vi.fn().mockImplementation(async () => { controller.abort(); return null; });
-    await runWorker(controller.signal, { claim, heartbeat: vi.fn(), failExpired, fail: vi.fn(), ingest: vi.fn(), sleep: vi.fn() });
-    expect(failExpired).toHaveBeenCalledOnce();
-  });
-
-  it("completes one job and resumes polling for subsequent work", async () => {
-    const controller = new AbortController();
-    const claim = vi.fn().mockResolvedValueOnce(job).mockImplementationOnce(async () => { controller.abort(); return null; });
-    const ingest = vi.fn().mockResolvedValue({ documents: 1, pages: 1 });
-    await runWorker(controller.signal, { claim, heartbeat: vi.fn(), failExpired: vi.fn(), fail: vi.fn(), ingest, sleep: vi.fn() });
-    expect(ingest).toHaveBeenCalledOnce();
-    expect(claim).toHaveBeenCalledTimes(2);
+  it("does not continue work after the lease is lost", async () => {
+    vi.useFakeTimers();
+    try {
+      const fail = vi.fn();
+      let finish!: () => void;
+      const process = vi.fn((_job, budget) => new Promise<{ state: "CONTINUATION"; workUnits: number }>((resolve) => {
+        expect(budget.leaseIsActive()).toBe(true);
+        finish = () => resolve({ state: "CONTINUATION", workUnits: 0 });
+      }));
+      const deps = dependencies({ heartbeat: vi.fn().mockResolvedValue(false), fail, process });
+      const pending = processClaimedJob(job, deps, { deadlineAt: 100_000, safetyMs: 0, maxWorkUnits: 1 });
+      await vi.advanceTimersByTimeAsync(20_000);
+      finish();
+      await expect(pending).resolves.toMatchObject({ state: "LOST_LEASE" });
+      expect(fail).not.toHaveBeenCalled();
+      expect(deps.release).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

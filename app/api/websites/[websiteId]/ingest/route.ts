@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { prisma } from "../../../../../lib/db";
 import { authenticateApiKey } from "../../../../../lib/security/api-key";
+import { enqueueCrawlJob } from "../../../../../lib/ingestion/enqueue";
 
 const bodySchema = z.object({}).optional();
 
@@ -24,8 +25,6 @@ export async function POST(
   });
   if (!website)
     return Response.json({ error: "Website not found" }, { status: 404 });
-  const job = await prisma.crawlJob.create({
-    data: { websiteId, status: "QUEUED" },
-  });
+  const { job } = await enqueueCrawlJob(websiteId);
   return Response.json({ jobId: job.id, status: job.status }, { status: 202 });
 }

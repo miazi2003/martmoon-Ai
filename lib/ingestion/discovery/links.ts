@@ -24,7 +24,9 @@ export function discoverSameOriginLinks(
   const links = new Set<string>();
   const pattern = /<a\b[^>]*\bhref\s*=\s*["']([^"']+)["']/gi;
   for (const match of html.matchAll(pattern)) {
-    const normalized = normalizeUrl(match[1], pageUrl, maxQueryParameters);
+    let resolved: string;
+    try { resolved = new URL(match[1], pageUrl).toString(); } catch { continue; }
+    const normalized = normalizeUrl(resolved, origin, maxQueryParameters);
     if (normalized && new URL(normalized).origin === origin) links.add(normalized);
   }
   return [...links];

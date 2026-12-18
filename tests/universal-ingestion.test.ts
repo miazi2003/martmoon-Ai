@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { fetchSafe } = vi.hoisted(() => ({ fetchSafe: vi.fn() }));
-vi.mock("../lib/ingestion/fetch-safe", () => ({ fetchSafe }));
+vi.mock("../lib/ingestion/fetch-safe", async (importOriginal) => ({ ...await importOriginal<typeof import("../lib/ingestion/fetch-safe")>(), fetchSafe }));
 
 import { normalizeUrl } from "../lib/ingestion/discovery/links";
 import { CrawlQueue } from "../lib/ingestion/discovery/queue";
@@ -54,7 +54,7 @@ describe("universal ingestion utilities", () => {
 
   it("reads robots sitemap directives", async () => {
     fetchSafe.mockResolvedValueOnce({ body: "User-agent: *\nDisallow: /private\nSitemap: https://example.com/index.xml" });
-    await expect(readRobots("https://example.com", "/private/a")).resolves.toEqual({ allowed: false, sitemaps: ["https://example.com/index.xml"] });
+    await expect(readRobots("https://example.com", "/private/a")).resolves.toEqual({ allowed: false, sitemaps: ["https://example.com/index.xml"], rules: [{ userAgent: "*", allow: false, path: "/private" }] });
   });
 
   it("walks sitemap indexes with limits", async () => {

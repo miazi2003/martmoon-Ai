@@ -1,16 +1,40 @@
 import type { ClaimedCrawlJob } from "./jobs";
-import { claimCrawlJob, failExhaustedExpiredJobs, heartbeatCrawlJob, recordCrawlJobFailure, CRAWL_JOB_LEASE_MS } from "./jobs";
-import { ingestWebsite } from "./ingest";
+import { claimCrawlJob, heartbeatCrawlJob, recordCrawlJobFailure, recoverExpiredCrawlJobs, CRAWL_JOB_LEASE_MS, PermanentIngestionError, LostCrawlLeaseError } from "./jobs";
+import { processCrawlJobBatch, type IngestionBatchResult } from "./process-batch";
+import { releaseCrawlJobForContinuation } from "./checkpoint";
+import { WorkInterruptionError } from "./fetch-safe";
 
 const POLL_INTERVAL_MS = 2_000;
+const LEASE_HEARTBEAT_MS = Math.floor(CRAWL_JOB_LEASE_MS / 3);
+const DEFAULT_JOB_BUDGET_MS = 40_000;
+const DEADLINE_SAFETY_MS = 5_000;
+const MIN_WORKER_BATCH_DURATION_MS = 50_001;
+const MAX_WORKER_BATCH_DURATION_MS = 600_000;
 
+function boundedEnv(name: string, fallback: number, min: number, max: number) {
+  const value = Number(process.env[name]);
+  return Number.isInteger(value) && value >= min && value <= max ? value : fallback;
+}
+
+export function workerBatchConfigFromEnv(): Required<Pick<WorkerBatchOptions, "maxJobs" | "maxDurationMs" | "maxWorkUnitsPerJob">> {
+  return {
+    maxJobs: boundedEnv("INGESTION_WORKER_MAX_JOBS", 10, 1, 100),
+    maxDurationMs: boundedEnv("INGESTION_WORKER_MAX_DURATION_MS", 60_000, MIN_WORKER_BATCH_DURATION_MS, MAX_WORKER_BATCH_DURATION_MS),
+    maxWorkUnitsPerJob: boundedEnv("INGESTION_WORKER_MAX_WORK_UNITS", 10, 1, 100),
+  };
+}
+
+export type WorkerBatchOptions = { maxJobs?: number; maxDurationMs?: number; maxWorkUnitsPerJob?: number; deadlineSafetyMs?: number; minJobBudgetMs?: number };
+export type WorkerBatchResult = { claimed: number; completed: number; continued: number; retried: number; failed: number; lostLease: number; recovered: number; workUnits: number; durationMs: number };
 export type WorkerDependencies = {
   claim: typeof claimCrawlJob;
   heartbeat: typeof heartbeatCrawlJob;
-  failExpired: typeof failExhaustedExpiredJobs;
+  recoverExpired: typeof recoverExpiredCrawlJobs;
   fail: typeof recordCrawlJobFailure;
-  ingest: typeof ingestWebsite;
+  process: typeof processCrawlJobBatch;
+  release: typeof releaseCrawlJobForContinuation;
   sleep: (ms: number, signal: AbortSignal) => Promise<void>;
+  now: () => number;
 };
 
 const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) => {
@@ -20,41 +44,110 @@ const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) =
   signal.addEventListener("abort", done, { once: true });
 });
 
-const defaults: WorkerDependencies = { claim: claimCrawlJob, heartbeat: heartbeatCrawlJob, failExpired: failExhaustedExpiredJobs, fail: recordCrawlJobFailure, ingest: ingestWebsite, sleep };
+const defaults: WorkerDependencies = {
+  claim: claimCrawlJob,
+  heartbeat: heartbeatCrawlJob,
+  recoverExpired: recoverExpiredCrawlJobs,
+  fail: recordCrawlJobFailure,
+  process: processCrawlJobBatch,
+  release: releaseCrawlJobForContinuation,
+  sleep,
+  now: Date.now,
+};
 
-export async function processClaimedJob(job: ClaimedCrawlJob, deps: WorkerDependencies = defaults) {
-  const controller = new AbortController();
+export async function processClaimedJob(job: ClaimedCrawlJob, deps: WorkerDependencies = defaults, options: { deadlineAt: number; safetyMs: number; maxWorkUnits: number; signal?: AbortSignal }) {
   let lostLease = false;
   let heartbeatInFlight = false;
+  const workController = new AbortController();
+  const workDeadlineAt = options.deadlineAt - options.safetyMs;
+  const shutdown = () => workController.abort(options.signal?.reason);
+  options.signal?.addEventListener("abort", shutdown, { once: true });
+  if (options.signal?.aborted) shutdown();
+  const deadlineTimer = setTimeout(() => {
+    workController.abort();
+  }, Math.max(0, workDeadlineAt - deps.now()));
   const heartbeatTimer = setInterval(() => {
     if (heartbeatInFlight) return;
     heartbeatInFlight = true;
-    void deps.heartbeat(job).then((active) => {
-      if (!active) { lostLease = true; controller.abort(); }
-    }).catch(() => { /* transient heartbeat failures are covered by the lease */ }).finally(() => { heartbeatInFlight = false; });
-  }, Math.floor(CRAWL_JOB_LEASE_MS / 3));
+    void deps.heartbeat(job).then((active) => { if (!active) lostLease = true; })
+      .catch(() => { /* the database lease remains authoritative during transient heartbeat errors */ })
+      .finally(() => { heartbeatInFlight = false; });
+  }, LEASE_HEARTBEAT_MS);
   try {
-    await deps.ingest(job.websiteId, job.userId, job.id, job.leaseToken, () => !lostLease);
+    const result: IngestionBatchResult = await deps.process(job, {
+      maxWorkUnits: options.maxWorkUnits,
+      shouldContinue: (minimumRemainingMs = DEFAULT_JOB_BUDGET_MS) => !lostLease && !workController.signal.aborted && deps.now() + minimumRemainingMs + options.safetyMs < options.deadlineAt,
+      leaseIsActive: () => !lostLease,
+      signal: workController.signal,
+      deadlineAt: workDeadlineAt,
+    });
+    if (lostLease) return { state: "LOST_LEASE" as const, workUnits: result.workUnits };
+    if (result.state === "CONTINUATION") {
+      const released = await deps.release(job);
+      return { state: released ? "CONTINUED" as const : "LOST_LEASE" as const, workUnits: result.workUnits };
+    }
+    return { state: result.state, workUnits: result.workUnits };
   } catch (error) {
-    if (!lostLease) await deps.fail(job, error);
+    if (lostLease || error instanceof LostCrawlLeaseError) return { state: "LOST_LEASE" as const, workUnits: 0 };
+    if (workController.signal.aborted || error instanceof WorkInterruptionError) {
+      const released = await deps.release(job);
+      return { state: released ? "CONTINUED" as const : "LOST_LEASE" as const, workUnits: 0 };
+    }
+    const recorded = await deps.fail(job, error);
+    if (!recorded) return { state: "LOST_LEASE" as const, workUnits: 0 };
+    const terminal = error instanceof PermanentIngestionError || job.attempts + 1 >= job.maxAttempts || (error instanceof Error && error.message === "No crawlable content found");
+    return { state: terminal ? "FAILED" as const : "RETRIED" as const, workUnits: 0 };
   } finally {
+    clearTimeout(deadlineTimer);
     clearInterval(heartbeatTimer);
+    options.signal?.removeEventListener("abort", shutdown);
   }
+}
+
+export async function processWorkerBatch(options: WorkerBatchOptions = {}, overrides: Partial<WorkerDependencies> = {}, signal?: AbortSignal): Promise<WorkerBatchResult> {
+  const deps = { ...defaults, ...overrides };
+  const startedAt = deps.now();
+  const requestedDuration = options.maxDurationMs;
+  const maxDurationMs = Number.isSafeInteger(requestedDuration) && requestedDuration! >= MIN_WORKER_BATCH_DURATION_MS && requestedDuration! <= MAX_WORKER_BATCH_DURATION_MS
+    ? requestedDuration!
+    : 60_000;
+  const deadlineAt = startedAt + maxDurationMs;
+  const safetyOption = options.deadlineSafetyMs;
+  const safetyMs = Number.isSafeInteger(safetyOption) && safetyOption! >= 0 && safetyOption! <= 30_000 ? safetyOption! : DEADLINE_SAFETY_MS;
+  const maxJobsOption = options.maxJobs;
+  const maxJobs = Number.isSafeInteger(maxJobsOption) && maxJobsOption! >= 0 && maxJobsOption! <= 100 ? maxJobsOption! : 5;
+  const workUnitsOption = options.maxWorkUnitsPerJob;
+  const maxWorkUnits = Number.isSafeInteger(workUnitsOption) && workUnitsOption! >= 1 && workUnitsOption! <= 100 ? workUnitsOption! : 10;
+  const minJobBudgetOption = options.minJobBudgetMs;
+  const minJobBudgetMs = Number.isSafeInteger(minJobBudgetOption) && minJobBudgetOption! >= 0 && minJobBudgetOption! <= maxDurationMs ? minJobBudgetOption! : DEFAULT_JOB_BUDGET_MS;
+  const result: WorkerBatchResult = { claimed: 0, completed: 0, continued: 0, retried: 0, failed: 0, lostLease: 0, recovered: 0, workUnits: 0, durationMs: 0 };
+
+  if (!signal?.aborted) result.recovered = await deps.recoverExpired();
+  while (result.claimed < maxJobs && !signal?.aborted && deps.now() + minJobBudgetMs + safetyMs < deadlineAt) {
+    const job = await deps.claim();
+    if (!job) break;
+    result.claimed++;
+    const processed = await processClaimedJob(job, deps, { deadlineAt, safetyMs, maxWorkUnits, signal });
+    result.workUnits += processed.workUnits;
+    if (processed.state === "COMPLETED") result.completed++;
+    else if (processed.state === "CONTINUED") result.continued++;
+    else if (processed.state === "RETRIED") result.retried++;
+    else if (processed.state === "FAILED") result.failed++;
+    else result.lostLease++;
+  }
+  result.durationMs = Math.max(0, deps.now() - startedAt);
+  return result;
 }
 
 export async function runWorker(signal: AbortSignal, overrides: Partial<WorkerDependencies> = {}) {
   const deps = { ...defaults, ...overrides };
   while (!signal.aborted) {
     try {
-      await deps.failExpired();
-      const job = await deps.claim();
-      if (job) {
-        await processClaimedJob(job, deps);
-        continue;
-      }
+      const batch = await processWorkerBatch(workerBatchConfigFromEnv(), deps, signal);
+      if (!batch.claimed && !signal.aborted) await deps.sleep(POLL_INTERVAL_MS, signal);
     } catch {
       console.error("Crawl worker poll failed; the next poll will retry");
+      if (!signal.aborted) await deps.sleep(POLL_INTERVAL_MS, signal);
     }
-    await deps.sleep(POLL_INTERVAL_MS, signal);
   }
 }
