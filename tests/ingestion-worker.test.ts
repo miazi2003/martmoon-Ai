@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ClaimedCrawlJob } from "../lib/ingestion/jobs";
 import { PermanentIngestionError } from "../lib/ingestion/jobs";
+import { BrowserRenderError } from "../lib/ingestion/rendering/playwright-renderer";
 import { pollFailureDelayMs, processClaimedJob, processWorkerBatch, runWorker, workerBatchConfigFromEnv, type WorkerDependencies } from "../lib/ingestion/worker";
 
 const job: ClaimedCrawlJob = { id: "job", websiteId: "site", userId: "tenant", leaseToken: "lease", attempts: 1, maxAttempts: 5 };
@@ -33,6 +34,14 @@ describe("bounded ingestion worker", () => {
     const result = await processWorkerBatch({ maxJobs: 2, maxDurationMs: 120_000, minJobBudgetMs: 1, deadlineSafetyMs: 0 }, deps);
     expect(result).toMatchObject({ claimed: 2, completed: 2, continued: 0, workUnits: 2, durationMs: 0 });
     expect(claim).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports each claimed job id to the caller exactly once", async () => {
+    const onJobClaimed = vi.fn();
+    const claim = vi.fn().mockResolvedValueOnce(job);
+    await processWorkerBatch({ maxJobs: 1, maxDurationMs: 120_000, minJobBudgetMs: 1, onJobClaimed }, dependencies({ claim }));
+    expect(onJobClaimed).toHaveBeenCalledTimes(1);
+    expect(onJobClaimed).toHaveBeenCalledWith(job.id);
   });
 
   it("does not claim a job when the execution deadline is too close", async () => {
@@ -84,6 +93,17 @@ describe("bounded ingestion worker", () => {
     const permanent = dependencies({ claim: vi.fn().mockResolvedValueOnce(permanentJob), process: vi.fn().mockRejectedValueOnce(new PermanentIngestionError("invalid configuration")) });
     const permanentResult = await processWorkerBatch({ maxJobs: 1, maxDurationMs: 90_000, minJobBudgetMs: 1, deadlineSafetyMs: 0 }, permanent);
     expect(permanentResult.failed).toBe(1);
+  });
+
+  it("records browser rendering failures for the durable retry path", async () => {
+    const deps = dependencies({
+      claim: vi.fn().mockResolvedValueOnce(job),
+      process: vi.fn().mockRejectedValueOnce(new BrowserRenderError("Browser navigation failed")),
+    });
+    const result = await processWorkerBatch({ maxJobs: 1, maxDurationMs: 90_000, minJobBudgetMs: 1, deadlineSafetyMs: 0 }, deps);
+    expect(result.retried).toBe(1);
+    expect(result.failed).toBe(0);
+    expect(deps.fail).toHaveBeenCalledWith(job, expect.objectContaining({ name: "BrowserRenderError" }));
   });
 
   it("stops claiming after graceful shutdown but finishes the active job", async () => {

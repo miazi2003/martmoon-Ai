@@ -18,6 +18,16 @@ before processing. Hobby runs the schedule within a 15-minute jitter window and
 includes up to 5,000 schedule runs per billing period. Manual POST triggering
 remains available for demos.
 
+When static HTML has too little content, the Cron function starts the bundled
+Linux Chromium build from `@sparticuz/chromium`. It does not need a browser
+service, browser account, API token, or separate worker. Local development and
+the standalone worker use the installed Playwright browser. Both use the same
+intercepted request path: only same-origin HTTP(S) GET requests allowed by the
+crawl's cached robots policy are served, and each outbound request is fetched
+through DNS validation, public-IP checks, redirect checks, and pinned-IP
+connections. Cross-origin requests, WebSockets, service workers, and non-GET
+requests are blocked. Per-render request, byte, and time limits apply.
+
 ## Vercel project setup
 
 1. Import this repository into Vercel with the repository root as the project
@@ -46,6 +56,12 @@ placeholders only.
 | `NEXT_PUBLIC_APP_URL` | Required in production. Set the canonical public HTTPS origin, such as `https://app.example.com`; production rejects missing, HTTP, and localhost values. |
 | `AI_CHAT_PROVIDER` | Must be `gemini`; defaults to `gemini`. |
 | `GOOGLE_API_KEY` | Required for both Gemini chat and embeddings. |
+| `INGESTION_RENDERING_ENABLED` | Optional; defaults to enabled on Vercel and disabled elsewhere unless set to `true`. Set to `false` to disable browser rendering. |
+| `INGESTION_RENDER_TIMEOUT_MS` | Optional per-render limit; defaults to 15 seconds and is clipped to the current worker batch deadline. |
+| `INGESTION_RENDER_MAX_RESPONSE_BYTES` | Optional per-response cap; defaults to 2,000,000 bytes. |
+| `INGESTION_RENDER_MAX_REQUESTS` | Optional browser request cap per rendered page; defaults to 32. |
+| `INGESTION_RENDER_MAX_TOTAL_RESPONSE_BYTES` | Optional total fetched bytes cap per rendered page; defaults to 8,000,000 bytes. |
+| `INGESTION_RENDER_SETTLE_MS` | Optional DOM stability observation; defaults to 1,500 milliseconds. |
 | `AI_CHAT_MODEL` | Optional Gemini model override; the code's default is used when unset. |
 | `PORTFOLIO_DEMO_WEBSITE_ID` | Optional website ID for the public `/demo` chat page. |
 | `PORTFOLIO_DEMO_USER_ID` | Optional owner user ID paired with the demo website. Requests are scoped to this pair. |
@@ -100,15 +116,20 @@ not use dashboard cookies or user authentication.
    `WIDGET_TOKEN_SECRET`, and `CRON_SECRET`; set the public HTTPS
    `NEXT_PUBLIC_APP_URL`.
 4. Configure `GOOGLE_API_KEY` for Gemini chat and embeddings.
-5. Deploy the Vercel project and confirm the dashboard loads over HTTPS.
-6. Add a website in the dashboard and start ingestion. Confirm the job appears
+5. In Vercel Project Settings, select a Node.js runtime supported by
+   `@sparticuz/chromium` (22.17 or later; Node 24 or 26 are supported). The
+   Next.js config includes the Chromium binary in the `/api/cron/ingestion`
+   function bundle. The function must remain on the Node.js runtime.
+6. Leave `INGESTION_RENDERING_ENABLED` unset for automatic Vercel rendering, or
+   set it to `true`. Do not set `INGESTION_RENDERING_MODE=local` in Vercel;
+   Vercel always selects its bundled Linux Chromium.
+7. Deploy the Vercel project and confirm the dashboard loads over HTTPS.
+8. Add a website in the dashboard and start ingestion. Confirm the job appears
    as queued/running and dashboard polling updates its lifecycle.
-7. POST to `/api/cron/ingestion` with the bearer secret. Repeat bounded
+9. POST to `/api/cron/ingestion` with the bearer secret. Repeat bounded
    invocations as needed until the job is completed; verify documents appear in
    the website details page.
-8. Confirm an unauthenticated POST returns 401 and a GET returns 405.
-9. Copy the generated widget script into a page hosted on the target website.
+10. Confirm an unauthenticated POST returns 401 and a GET returns 405.
+11. Copy the generated widget script into a page hosted on the target website.
    Load that page, send a question answerable by ingested content, and confirm a
    real chat response is returned.
-10. Keep local Playwright rendering disabled in production. The secure external
-    renderer is not configured by this project.

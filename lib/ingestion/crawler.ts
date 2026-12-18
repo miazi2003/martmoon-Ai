@@ -8,10 +8,11 @@ import { discoverSameOriginLinks, normalizeUrl } from "./discovery/links";
 import { CrawlQueue } from "./discovery/queue";
 import { discoverSitemapUrls } from "./discovery/sitemap";
 import { discoverFeedUrls } from "./discovery/rss";
-import { readRobots } from "./robots";
+import { allowsByRobots, readRobots } from "./robots";
 import { getRenderingConfig } from "./rendering/config";
 import { LocalPlaywrightRenderer } from "./rendering/local-playwright";
-import { RemoteBrowserRenderer } from "./rendering/remote-renderer";
+import { ServerlessPlaywrightRenderer } from "./rendering/serverless-playwright";
+import { BrowserRenderError } from "./rendering/playwright-renderer";
 import type { BrowserRenderer } from "./rendering/interface";
 
 export type CrawledPage = { url: string; title?: string; text: string; metadata: Record<string, unknown> };
@@ -40,10 +41,7 @@ export async function crawlWebsite(input: string): Promise<CrawledPage[]> {
   let renderer: BrowserRenderer | undefined;
   if (rendering.enabled) {
     try {
-      renderer = rendering.mode === "remote"
-        ? rendering.endpoint ? new RemoteBrowserRenderer(rendering.endpoint) : undefined
-        : new LocalPlaywrightRenderer();
-      if (!renderer) console.warn(JSON.stringify({ event: "ingestion_rendering_fallback", reason: "remote_renderer_endpoint_missing" }));
+      renderer = rendering.mode === "serverless" ? new ServerlessPlaywrightRenderer() : new LocalPlaywrightRenderer();
     } catch {
       console.warn(JSON.stringify({ event: "ingestion_rendering_fallback", reason: "renderer_initialization_failed" }));
     }
@@ -61,9 +59,16 @@ export async function crawlWebsite(input: string): Promise<CrawledPage[]> {
       let extracted = extractHtmlContent(body, url.toString());
       if (!hasMeaningfulContent(extracted.text, config.minContentCharacters) && renderer && renderedPages < rendering.maxPages) {
         try {
-          const rendered = await renderer.render({ url: url.toString(), origin, timeoutMs: rendering.timeoutMs, maxResponseBytes: rendering.maxResponseBytes, settleMs: rendering.settleMs });
+          const rendered = await renderer.render({
+            url: url.toString(), origin, timeoutMs: rendering.timeoutMs,
+            maxResponseBytes: rendering.maxResponseBytes, maxRequests: rendering.maxRequests,
+            maxTotalResponseBytes: rendering.maxTotalResponseBytes, settleMs: rendering.settleMs,
+            allowUrl: (target) => allowsByRobots(pageRobots.rules, `${target.pathname}${target.search}`),
+          });
           renderedPages++;
           extracted = extractHtmlContent(rendered.html, rendered.url);
+          if (!hasMeaningfulContent(extracted.text, config.minContentCharacters))
+            throw new BrowserRenderError("Browser finished without rendering crawlable content");
           console.warn(JSON.stringify({
             event: "ingestion_rendering_diagnostics",
             attempted: true,
@@ -76,7 +81,7 @@ export async function crawlWebsite(input: string): Promise<CrawledPage[]> {
             contentQuality: extracted.quality,
           }));
         } catch (error) {
-          console.warn(JSON.stringify({ event: "ingestion_rendering_fallback", attempted: true, navigationSucceeded: false, reason: error instanceof Error ? error.message.slice(0, 120) : "render_failed" }));
+          throw error;
         }
       }
       if (hasMeaningfulContent(extracted.text, config.minContentCharacters)) {
@@ -88,7 +93,8 @@ export async function crawlWebsite(input: string): Promise<CrawledPage[]> {
       const feedLinks = $("link[rel='alternate']").map((_, el) => $(el).attr("href") || "").get().filter(Boolean).map((href) => new URL(href, url).toString());
       const feeds = await discoverFeedUrls(feedLinks, origin, config.maxFeedItems);
       for (const feedUrl of feeds.urls) add(feedUrl, item.depth + 1);
-    } catch {
+    } catch (error) {
+      if (error instanceof BrowserRenderError) throw error;
       accounting.rejected.fetchOrExtraction++;
       // Individual page failures do not abort the crawl.
     }

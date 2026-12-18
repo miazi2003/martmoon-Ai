@@ -53,3 +53,27 @@ export function logEmbeddingDiagnostic(jobId: string, model: string, stage: stri
     code: typeof value?.safeCode === "string" ? value.safeCode : "UNEXPECTED_ERROR",
   }));
 }
+
+/** Emits ingestion progress without URLs, page content, credentials, or provider responses. */
+export function logIngestionProgress(
+  event: string,
+  details: {
+    jobId: string;
+    taskId?: string;
+    renderMode?: "serverless" | "local";
+    htmlBytes?: number;
+    extractedCharacters?: number;
+    discoveredPages?: number;
+    chunksCreated?: number;
+    embeddingModel?: string;
+    embeddingDimensions?: number;
+    outcome?: "completed" | "failed" | "blocked" | "deduplicated";
+    errorName?: string;
+    taskKind?: "PAGE" | "SITEMAP" | "FEED" | "CHUNK";
+    failureCode?: string;
+    httpStatus?: number;
+    networkCode?: string;
+  },
+): void {
+  console.info(JSON.stringify({ event, ...details }));
+}

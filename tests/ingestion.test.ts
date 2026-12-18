@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({ tasks: [] as Array<Record<string, unknown>>, pagesFound: 0, pagesCrawled: 0, documents: new Set<string>(), robotsRules: null as unknown, failCheckpointOnce: false, failEmbeddingCheckpointOnce: false }));
-const { websiteFindFirst, taskCount, documentFindFirst, embed, fetchSafe, readRobots } = vi.hoisted(() => ({ websiteFindFirst: vi.fn(), taskCount: vi.fn(), documentFindFirst: vi.fn(), embed: vi.fn(), fetchSafe: vi.fn(), readRobots: vi.fn() }));
+const { websiteFindFirst, taskCount, documentFindFirst, embed, fetchSafe, readRobots, render } = vi.hoisted(() => ({ websiteFindFirst: vi.fn(), taskCount: vi.fn(), documentFindFirst: vi.fn(), embed: vi.fn(), fetchSafe: vi.fn(), readRobots: vi.fn(), render: vi.fn() }));
 vi.mock("../lib/db", () => ({ prisma: { website: { findFirst: websiteFindFirst }, crawlTask: { count: taskCount }, crawlJob: { findUnique: vi.fn(async () => ({ pagesCrawled: state.pagesCrawled, pagesFound: state.pagesFound, robotsRules: state.robotsRules })) }, document: { findFirst: documentFindFirst } } }));
 vi.mock("../lib/ai/embeddings/gemini", () => ({ GeminiEmbeddingProvider: class { model = "test"; embed = embed; }, validateEmbeddingVector: (value: number[]) => value }));
-vi.mock("../lib/ingestion/fetch-safe", () => ({ fetchSafe }));
+vi.mock("../lib/ingestion/fetch-safe", async (importOriginal) => ({ ...await importOriginal<typeof import("../lib/ingestion/fetch-safe")>(), fetchSafe }));
 vi.mock("../lib/ingestion/robots", () => ({ readRobots, allowsByRobots: vi.fn((rules: Array<{ allow: boolean; path: string }>, path: string) => {
   const matching = rules.filter((rule) => path.startsWith(rule.path));
   return !matching.length || matching[matching.length - 1].allow;
@@ -42,20 +42,26 @@ vi.mock("../lib/ingestion/checkpoint", () => ({
   skipRemainingDiscoveryTasks: vi.fn(async () => undefined),
   finalizeDrainedCrawlJob: vi.fn(async () => state.tasks.some((task) => task.status === "PENDING") ? "CONTINUATION" : state.pagesFound ? "COMPLETED" : "FAILED"),
 }));
-vi.mock("../lib/observability/diagnostics", () => ({ logEmbeddingDiagnostic: vi.fn() }));
+vi.mock("../lib/observability/diagnostics", () => ({ logEmbeddingDiagnostic: vi.fn(), logIngestionProgress: vi.fn() }));
+vi.mock("../lib/ingestion/rendering/local-playwright", () => ({ LocalPlaywrightRenderer: class { render = render; } }));
+vi.mock("../lib/ingestion/rendering/serverless-playwright", () => ({ ServerlessPlaywrightRenderer: class { render = render; } }));
+vi.mock("../lib/ingestion/rendering/playwright-renderer", () => ({ BrowserRenderBlockedError: class extends Error {}, BrowserRenderError: class extends Error {} }));
 
 import { processCrawlJobBatch } from "../lib/ingestion/process-batch";
 import { discoverSameOriginLinks } from "../lib/ingestion/discovery/links";
 import type { ClaimedCrawlJob } from "../lib/ingestion/jobs";
 
 const job: ClaimedCrawlJob = { id: "job-1", websiteId: "site-1", userId: "tenant-1", leaseToken: "lease-1", attempts: 0, maxAttempts: 5 };
-const originalCrawlConfig = Object.fromEntries(["INGESTION_MAX_DEPTH", "INGESTION_MAX_SITEMAP_URLS", "INGESTION_MAX_PAGES"].map((key) => [key, process.env[key]]));
+const originalCrawlConfig = Object.fromEntries(["INGESTION_MAX_DEPTH", "INGESTION_MAX_SITEMAP_URLS", "INGESTION_MAX_PAGES", "INGESTION_RENDERING_ENABLED", "INGESTION_RENDERING_MODE", "VERCEL"].map((key) => [key, process.env[key]]));
 
 describe("checkpointed ingestion", () => {
   beforeEach(() => {
     process.env.INGESTION_MAX_DEPTH = "2";
     process.env.INGESTION_MAX_SITEMAP_URLS = "20";
     process.env.INGESTION_MAX_PAGES = "20";
+    delete process.env.INGESTION_RENDERING_ENABLED;
+    delete process.env.INGESTION_RENDERING_MODE;
+    delete process.env.VERCEL;
     state.tasks = []; state.pagesFound = 0; state.pagesCrawled = 0; state.documents.clear(); state.robotsRules = null; state.failCheckpointOnce = false; state.failEmbeddingCheckpointOnce = false;
     websiteFindFirst.mockReset().mockResolvedValue({ url: "https://example.com/" });
     fetchSafe.mockReset().mockImplementation(async (url: string) => ({ url: new URL(url), body: url.endsWith("/child") ? "<main>Short child</main>" : `<main>${"Useful website information ".repeat(8)}</main><a href='/child'>child</a>` }));
@@ -65,6 +71,7 @@ describe("checkpointed ingestion", () => {
       : state.tasks.length);
     documentFindFirst.mockImplementation(async ({ where }: { where: { contentHash: string; chunkIndex: number } }) => state.documents.size && state.tasks.some((task) => task.kind === "CHUNK" && task.contentHash === where.contentHash && task.chunkIndex === where.chunkIndex) ? { id: "existing" } : null);
     embed.mockReset().mockResolvedValue({ vector: Array(3072).fill(0.25) });
+    render.mockReset();
   });
 
   afterEach(() => {
@@ -142,5 +149,23 @@ describe("checkpointed ingestion", () => {
     const budget = { maxWorkUnits: 1, shouldContinue: () => false, leaseIsActive: () => true };
     await expect(processCrawlJobBatch(job, budget)).resolves.toMatchObject({ state: "CONTINUATION", workUnits: 0 });
     expect(state.tasks).toHaveLength(0);
+  });
+
+  it("extracts and discovers links from JavaScript-rendered HTML through the normal checkpoint pipeline", async () => {
+    process.env.INGESTION_RENDERING_ENABLED = "true";
+    fetchSafe.mockResolvedValueOnce({ url: new URL("https://example.com/"), body: "<html><body><div id='root'></div></body></html>" });
+    render.mockResolvedValueOnce({
+      url: "https://example.com/",
+      html: `<html><head><title>Rendered SPA</title></head><body><main><h1>Rendered SPA</h1><p>${"JavaScript website content ".repeat(8)}</p><a href="/rendered-route">Rendered route</a></main></body></html>`,
+    });
+    const budget = { maxWorkUnits: 1, shouldContinue: () => true, leaseIsActive: () => true };
+
+    await expect(processCrawlJobBatch(job, budget)).resolves.toMatchObject({ state: "CONTINUATION", workUnits: 1 });
+
+    expect(render).toHaveBeenCalledOnce();
+    expect(render).toHaveBeenCalledWith(expect.objectContaining({ url: "https://example.com/", allowUrl: expect.any(Function) }));
+    expect(state.tasks).toContainEqual(expect.objectContaining({ kind: "PAGE", url: "https://example.com/rendered-route", status: "PENDING" }));
+    expect(state.tasks.some((task) => task.kind === "CHUNK" && String(task.content).includes("JavaScript website content"))).toBe(true);
+    expect(state.pagesFound).toBe(1);
   });
 });

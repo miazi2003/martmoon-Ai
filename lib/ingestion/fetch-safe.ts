@@ -23,6 +23,7 @@ export type FetchSafeOptions = {
   signal?: AbortSignal;
   deadlineAt?: number;
   timeoutMs?: number;
+  maxResponseBytes?: number;
   allowUrl?: (url: URL) => boolean;
 };
 
@@ -30,7 +31,7 @@ export async function fetchSafe(
   input: string,
   origin?: string,
   options: FetchSafeOptions = {},
-): Promise<{ url: URL; response: Response; body: string }> {
+): Promise<{ url: URL; response: Response; body: string; bodyBytes: Buffer }> {
   if (options.signal?.aborted) throw new WorkInterruptionError();
   const now = Date.now();
   const deadlineRemaining = options.deadlineAt === undefined ? Number.POSITIVE_INFINITY : options.deadlineAt - now;
@@ -59,8 +60,8 @@ export async function fetchSafe(
       });
       if (options.allowUrl && !options.allowUrl(resolved.url))
         throw new SafeFetchError("Website returned HTTP 403 (blocked by robots.txt)", 403);
-      const raw = await requestPinned(resolved.url, resolved.address, controller.signal);
-      const response = new Response(raw.body, { status: raw.status, headers: raw.headers });
+      const raw = await requestPinned(resolved.url, resolved.address, controller.signal, options.maxResponseBytes ?? MAX_RESPONSE_BYTES);
+      const response = new Response(new Uint8Array(raw.bodyBytes), { status: raw.status, headers: raw.headers });
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         const location = response.headers.get("location");
         if (!location) throw new SafeFetchError("Unsafe redirect without a location", response.status);
@@ -72,9 +73,7 @@ export async function fetchSafe(
         continue;
       }
       if (!response.ok) throw new SafeFetchError(`Website returned HTTP ${response.status}`, response.status);
-      if (Buffer.byteLength(raw.body, "utf8") > MAX_RESPONSE_BYTES)
-        throw new SafeFetchError("Website response is too large");
-      return { url: resolved.url, response, body: raw.body };
+      return { url: resolved.url, response, body: raw.bodyBytes.toString("utf8"), bodyBytes: raw.bodyBytes };
     }
     throw new SafeFetchError("Too many redirects");
   } catch (error) {
@@ -95,7 +94,8 @@ function requestPinned(
   url: URL,
   address: string,
   signal: AbortSignal,
-): Promise<{ status: number; headers: Record<string, string>; body: string }> {
+  maxResponseBytes: number,
+): Promise<{ status: number; headers: Record<string, string>; bodyBytes: Buffer }> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(new WorkInterruptionError());
     const transport = url.protocol === "https:" ? https : http;
@@ -118,8 +118,8 @@ function requestPinned(
         let size = 0;
         response.on("data", (chunk: Buffer) => {
           size += chunk.length;
-          if (size <= MAX_RESPONSE_BYTES) chunks.push(chunk);
-          else request.destroy(new Error("Website response is too large"));
+          if (size <= maxResponseBytes) chunks.push(chunk);
+          else request.destroy(new SafeFetchError("Website response is too large"));
         });
         response.on("end", () => {
           cleanup();
@@ -128,7 +128,7 @@ function requestPinned(
             headers: Object.fromEntries(Object.entries(response.headers).map(([key, value]) => [
               key, Array.isArray(value) ? value.join(",") : (value ?? ""),
             ])),
-            body: Buffer.concat(chunks).toString("utf8"),
+            bodyBytes: Buffer.concat(chunks),
           });
         });
       },

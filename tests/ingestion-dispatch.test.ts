@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { websiteFindFirst, jobCreate, jobFindFirst, getCurrentUser, authenticateApiKey } = vi.hoisted(() => ({ websiteFindFirst: vi.fn(), jobCreate: vi.fn(), jobFindFirst: vi.fn(), getCurrentUser: vi.fn(), authenticateApiKey: vi.fn() }));
+const { websiteFindFirst, jobCreate, jobFindFirst, getCurrentUser, authenticateApiKey, getDatabaseDiagnostics } = vi.hoisted(() => ({ websiteFindFirst: vi.fn(), jobCreate: vi.fn(), jobFindFirst: vi.fn(), getCurrentUser: vi.fn(), authenticateApiKey: vi.fn(), getDatabaseDiagnostics: vi.fn() }));
 vi.mock("../lib/db", () => ({ prisma: { website: { findFirst: websiteFindFirst }, crawlJob: { create: jobCreate, findFirst: jobFindFirst } } }));
+vi.mock("../lib/db-diagnostics", () => ({ getDatabaseDiagnostics }));
 vi.mock("../lib/auth/session", () => ({ getCurrentUser }));
 vi.mock("../lib/security/api-key", () => ({ authenticateApiKey }));
 vi.mock("../lib/security/same-origin", () => ({ sameOriginMutation: () => true }));
@@ -9,7 +10,7 @@ import { POST as dashboardPost } from "../app/api/dashboard/websites/[websiteId]
 import { POST as apiPost } from "../app/api/websites/[websiteId]/ingest/route";
 
 describe("ingestion API queue dispatch", () => {
-  beforeEach(() => { websiteFindFirst.mockReset(); jobCreate.mockReset(); jobFindFirst.mockReset(); getCurrentUser.mockReset(); authenticateApiKey.mockReset(); websiteFindFirst.mockResolvedValue({ id: "site" }); jobCreate.mockResolvedValue({ id: "job-1", status: "QUEUED" }); });
+  beforeEach(() => { websiteFindFirst.mockReset(); jobCreate.mockReset(); jobFindFirst.mockReset(); getCurrentUser.mockReset(); authenticateApiKey.mockReset(); getDatabaseDiagnostics.mockReset().mockResolvedValue({ databaseFingerprint: "test-fingerprint", eligibleQueuedCount: 1 }); websiteFindFirst.mockResolvedValue({ id: "site" }); jobCreate.mockResolvedValue({ id: "job-1", status: "QUEUED" }); });
 
   it("dashboard endpoint only persists a queued job and returns its ID", async () => {
     getCurrentUser.mockResolvedValue({ id: "tenant" });

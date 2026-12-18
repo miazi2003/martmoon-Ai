@@ -13,14 +13,15 @@
 - Plan assignment has no public endpoint; only server-side admin code can call
   `assignPlanByAdmin`.
 
-Remaining production hardening includes shared rate limits, a durable crawl
-queue, server-side session revocation, and persisted multi-origin allowlists.
+Remaining production hardening includes shared rate limits, server-side session
+revocation, and persisted multi-origin allowlists.
 
-Browser rendering is not enabled by default. The local renderer blocks unsafe
-protocols, cross-origin requests, WebSockets, service workers, private/internal
-addresses, and redirects that fail the existing URL safety checks. Playwright
-request interception is defense-in-depth, not complete network isolation:
-production browser workers require network-level egress restrictions or a
-secure proxy that blocks private ranges, DNS rebinding, and cloud metadata
-endpoints. CAPTCHA, authentication, Cloudflare, and anti-bot challenges are not
-bypassed.
+When static HTML is insufficient, the renderer blocks cross-origin requests,
+WebSockets, service workers, non-HTTP(S) URLs, and non-GET methods. Every
+permitted browser HTTP request is intercepted and fetched by the existing safe
+HTTP client, which validates DNS, rejects non-public addresses, revalidates
+redirects, checks robots policy, and connects to the validated IP. Browser
+responses are bounded by request count, per-response bytes, total bytes, and the
+worker deadline. CAPTCHA, authentication, Cloudflare, and anti-bot challenges
+are not bypassed; access denied by a target remains a crawl failure or skip,
+according to the existing retry and status rules.

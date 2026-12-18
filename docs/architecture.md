@@ -7,7 +7,7 @@ flowchart LR
   Dashboard --> Auth[Session auth]
   Dashboard --> Crawl[Crawler]
   Crawl --> Extract[Cheerio extraction/chunking]
-  Extract -. insufficient static content .-> Browser[Opt-in Playwright worker]
+    Extract -. insufficient static content .-> Browser[Secure Playwright renderer]
   Browser --> Extract
   Extract --> Embed[Gemini embeddings]
   Embed --> PG[(PostgreSQL + pgvector)]
@@ -29,10 +29,13 @@ The crawler runs in bounded Vercel Function batches dispatched by Vercel
 Schedules. Durable CrawlJob rows, checkpoints, and leases let later invocations
 resume interrupted work without a separate worker service.
 
-Browser rendering is opt-in and disabled by default. Local Playwright rendering
-uses a bounded DOM-stability and network-quiet settle phase before capturing
-HTML. The settle window is controlled by `INGESTION_RENDER_SETTLE_MS` and is
-still bounded by the overall renderer timeout.
-is intended for development or a dedicated worker process; it must not run
-inside Vercel serverless functions. A future remote renderer can implement the
-same `BrowserRenderer` interface without changing extraction or persistence.
+Browser rendering is enabled by default on Vercel and only starts when static
+HTML has too little usable content. Vercel uses the bundled Linux Chromium
+binary; local development and the standalone worker use the local Playwright
+browser. Chromium requests are intercepted and fetched through the existing
+same-origin, robots-aware, DNS-validated, IP-pinned HTTP client. WebSockets,
+service workers, cross-origin requests, and non-GET methods are blocked.
+Request count, response bytes, total fetched bytes, DOM settling, and the worker
+deadline all bound a rendering attempt. Render failures use normal durable job
+retry handling. The embedding provider remains Gemini with the existing
+3072-dimensional vector contract.

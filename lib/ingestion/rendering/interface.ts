@@ -3,7 +3,12 @@ export type BrowserRenderRequest = {
   origin: string;
   timeoutMs: number;
   maxResponseBytes: number;
+  maxRequests: number;
+  maxTotalResponseBytes: number;
   settleMs: number;
+  deadlineAt?: number;
+  signal?: AbortSignal;
+  allowUrl: (url: URL) => boolean;
 };
 
 export type BrowserRenderDiagnostics = {

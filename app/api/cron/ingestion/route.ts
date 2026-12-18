@@ -1,5 +1,6 @@
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { getEmbeddingConfig } from "../../../../lib/ai/config";
+import { getDatabaseDiagnostics } from "../../../../lib/db-diagnostics";
 import { processWorkerBatch } from "../../../../lib/ingestion/worker";
 
 export const maxDuration = 60;
@@ -21,6 +22,7 @@ function hasValidBearer(request: Request, secret: string) {
 }
 
 export async function POST(request: Request) {
+  const invocationId = request.headers.get("x-vercel-id")?.replace(/[^A-Za-z0-9:_-]/g, "").slice(0, 96) || randomUUID();
   const secret = process.env.CRON_SECRET?.trim();
   if (!secret || secret.length < 32)
     return Response.json({ error: "Unauthorized" }, { status: 401 });
@@ -35,7 +37,24 @@ export async function POST(request: Request) {
   }
 
   try {
-    const result = await processWorkerBatch(CRON_BATCH_OPTIONS);
+    let databaseDiagnostics: Awaited<ReturnType<typeof getDatabaseDiagnostics>> | undefined;
+    try {
+      databaseDiagnostics = await getDatabaseDiagnostics();
+      console.info(JSON.stringify({ event: "ingestion_cron_started", invocationId, ...databaseDiagnostics }));
+    } catch (error) {
+      console.warn(JSON.stringify({ event: "ingestion_cron_diagnostics_failed", invocationId, errorName: error instanceof Error ? error.name : "UnknownError" }));
+    }
+    const claimedJobIds: string[] = [];
+    const result = await processWorkerBatch({ ...CRON_BATCH_OPTIONS, onJobClaimed: (jobId) => claimedJobIds.push(jobId) });
+    console.info(JSON.stringify({
+      event: "ingestion_cron_completed",
+      invocationId,
+      databaseFingerprint: databaseDiagnostics?.databaseFingerprint ?? null,
+      eligibleQueuedCount: databaseDiagnostics?.eligibleQueuedCount ?? null,
+      claimedJobIds,
+      workerResult: result,
+      eligibleButUnclaimed: Boolean(databaseDiagnostics?.eligibleQueuedCount && !result.claimed),
+    }));
     return Response.json({ ok: true, ...result });
   } catch (error) {
     const diagnostic = error && typeof error === "object"
@@ -63,7 +82,7 @@ export async function POST(request: Request) {
           };
         })()
       : { name: "UnknownError", metadataKeys: [] };
-    console.error("Ingestion cron batch failed", diagnostic);
+    console.error(JSON.stringify({ event: "ingestion_cron_failed", invocationId, diagnostic }));
     return Response.json({ error: "Ingestion batch failed" }, { status: 500 });
   }
 }

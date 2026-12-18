@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { processWorkerBatch } = vi.hoisted(() => ({ processWorkerBatch: vi.fn() }));
+const { processWorkerBatch, getDatabaseDiagnostics } = vi.hoisted(() => ({ processWorkerBatch: vi.fn(), getDatabaseDiagnostics: vi.fn() }));
 vi.mock("../lib/ingestion/worker", () => ({ processWorkerBatch }));
+vi.mock("../lib/db-diagnostics", () => ({ getDatabaseDiagnostics }));
 
 import { maxDuration, POST } from "../app/api/cron/ingestion/route";
 
@@ -35,7 +36,11 @@ describe("secured ingestion Cron route", () => {
     process.env.CRON_SECRET = testSecret;
     process.env.DATABASE_URL = "postgresql://placeholder.invalid/app";
     process.env.GOOGLE_API_KEY = "test-google-key";
-    processWorkerBatch.mockReset().mockResolvedValue(batchResult);
+    processWorkerBatch.mockReset().mockImplementation(async (options) => {
+      options.onJobClaimed?.("test-claimed-job");
+      return batchResult;
+    });
+    getDatabaseDiagnostics.mockReset().mockResolvedValue({ databaseFingerprint: "0123456789abcdef", eligibleQueuedCount: 1 });
   });
 
   afterEach(() => {
@@ -71,13 +76,36 @@ describe("secured ingestion Cron route", () => {
     const response = await POST(request(`Bearer ${testSecret}`));
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, ...batchResult });
-    expect(processWorkerBatch).toHaveBeenCalledWith({
+    expect(processWorkerBatch).toHaveBeenCalledWith(expect.objectContaining({
       maxJobs: 1,
       maxDurationMs: 58_000,
       maxWorkUnitsPerJob: 1,
       deadlineSafetyMs: 8_000,
       minJobBudgetMs: 1_000,
-    });
+      onJobClaimed: expect.any(Function),
+    }));
+  });
+
+  it("logs eligible-but-unclaimed batches with a database fingerprint", async () => {
+    const zeroClaimResult = { ...batchResult, claimed: 0, continued: 0 };
+    processWorkerBatch.mockResolvedValueOnce(zeroClaimResult);
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    try {
+      const response = await POST(request(`Bearer ${testSecret}`));
+      expect(response.status).toBe(200);
+      const completed = info.mock.calls
+        .map(([message]) => typeof message === "string" ? JSON.parse(message) as Record<string, unknown> : {})
+        .find((entry) => entry.event === "ingestion_cron_completed");
+      expect(completed).toMatchObject({
+        databaseFingerprint: "0123456789abcdef",
+        eligibleQueuedCount: 1,
+        claimedJobIds: [],
+        eligibleButUnclaimed: true,
+        workerResult: zeroClaimResult,
+      });
+    } finally {
+      info.mockRestore();
+    }
   });
 
   it("does not expose processor exception messages", async () => {

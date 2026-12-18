@@ -4,8 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { usePolling } from "@/lib/dashboard/use-polling";
 import { tracePolling } from "@/lib/dashboard/polling-diagnostics";
 import { WEBSITE_MUTATION_EVENT, type WebsiteMutation } from "@/lib/dashboard/website-sync";
+import { FreeModeNote } from "../free-mode-note";
 
-type Detail = { id: string; name: string; url: string; status: string; lastCrawledAt: string | null; counts: { documents: number; conversations: number }; crawlJobs: Array<{ id: string; status: string; pagesCrawled: number; createdAt: string; completedAt: string | null; errorMessage: string | null }> };
+export type CrawlHistoryJob = { id: string; status: string; pagesCrawled: number; createdAt: string; completedAt: string | null; errorMessage: string | null };
+type Detail = { id: string; name: string; url: string; status: string; lastCrawledAt: string | null; counts: { documents: number; conversations: number }; crawlJobs: CrawlHistoryJob[] };
 
 export function WebsiteLive({ initial, children }: { initial: Detail; children?: React.ReactNode }) {
   useEffect(() => {
@@ -56,13 +58,14 @@ function WebsitePoller({ initial, onUpdate, children }: { initial: Detail; onUpd
   return <><div className="stats-grid"><div className="stat"><span>Indexed chunks</span><strong>{data.counts.documents}</strong></div><div className="stat"><span>Conversations</span><strong>{data.counts.conversations}</strong></div><div className="stat"><span>Latest status</span><strong className="small-value">{data.status}</strong></div></div>{children}<section className="panel"><div className="panel-head"><h2>Ingestion history</h2></div>{data.lastCrawledAt && <p className="muted">Last crawled: {new Date(data.lastCrawledAt).toLocaleString()}</p>}{data.crawlJobs.length ? <div className="table-list">{data.crawlJobs.map((job) => <CrawlHistoryEntry key={job.id} job={job} />)}</div> : <div className="empty"><p>No ingestion jobs yet. Start your first crawl to index this website.</p></div>}</section></>;
 }
 
-function CrawlHistoryEntry({ job }: { job: Detail["crawlJobs"][number] }) {
+export function CrawlHistoryEntry({ job }: { job: CrawlHistoryJob }) {
   const active = job.status === "QUEUED" || job.status === "RUNNING";
   const completed = job.status === "COMPLETED";
   const label = completed ? "✓ Completed · 100%" : job.status === "RUNNING" ? "Crawling…" : job.status === "QUEUED" ? "Queued…" : job.status === "FAILED" ? "Failed" : "Cancelled";
   return <article className="crawl-entry">
-    <div className="crawl-status-line" role="status">
-      <span className={`status crawl-status ${job.status.toLowerCase()}`}>{label}</span>
+    <div className="crawl-status-line">
+      <span role="status" className={`status crawl-status ${job.status.toLowerCase()}`}>{label}</span>
+      <FreeModeNote />
     </div>
     {(active || completed) && <div className={`crawl-progress ${completed ? "is-complete" : "is-active"}`} role="progressbar" aria-label={active ? "Crawl in progress" : "Crawl completed"} aria-valuemin={0} aria-valuemax={100} aria-valuenow={completed ? 100 : undefined}><span /></div>}
     <p className="crawl-details">{job.pagesCrawled} pages crawled</p>

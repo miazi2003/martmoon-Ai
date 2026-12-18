@@ -12,13 +12,15 @@ import { discoverSameOriginLinks, normalizeUrl } from "./discovery/links";
 import { parseSitemapBody } from "./discovery/sitemap";
 import { extractHtmlContent } from "./extraction/html";
 import { hasMeaningfulContent } from "./extraction/quality";
-import { fetchSafe } from "./fetch-safe";
+import { fetchSafe, SafeFetchError } from "./fetch-safe";
 import { getRenderingConfig } from "./rendering/config";
 import { LocalPlaywrightRenderer } from "./rendering/local-playwright";
-import { RemoteBrowserRenderer } from "./rendering/remote-renderer";
+import { ServerlessPlaywrightRenderer } from "./rendering/serverless-playwright";
+import { BrowserRenderBlockedError, BrowserRenderError } from "./rendering/playwright-renderer";
 import type { BrowserRenderer } from "./rendering/interface";
 import { allowsByRobots, readRobots, type RobotsRule } from "./robots";
 import { prisma } from "../db";
+import { logIngestionProgress } from "../observability/diagnostics";
 
 export type IngestionBatchResult = { state: "CONTINUATION" | "COMPLETED" | "FAILED"; workUnits: number };
 export type BatchBudget = { maxWorkUnits: number; shouldContinue: (minimumRemainingMs?: number) => boolean; leaseIsActive: () => boolean; signal?: AbortSignal; deadlineAt?: number };
@@ -28,7 +30,7 @@ const MIN_EMBED_UNIT_MS = 35_000;
 
 function isPermanentPageError(error: unknown) {
   const message = error instanceof Error ? error.message : "";
-  return /Website returned HTTP (400|401|403|404|410)\b/.test(message) || error instanceof PermanentIngestionError;
+  return /Website returned HTTP (400|401|403|404|410)\b/.test(message) || error instanceof PermanentIngestionError || error instanceof BrowserRenderBlockedError;
 }
 
 function asJson(value: Record<string, unknown>): Prisma.InputJsonValue {
@@ -37,6 +39,16 @@ function asJson(value: Record<string, unknown>): Prisma.InputJsonValue {
 
 function isAllowedByCrawlRobots(rules: RobotsRule[], url: URL) {
   return allowsByRobots(rules, `${url.pathname}${url.search}`);
+}
+
+function safeFailureCode(error: unknown): string {
+  if (!(error instanceof SafeFetchError)) return "INGESTION_TASK_ERROR";
+  if (error.status) return `HTTP_${error.status}`;
+  if (error.message === "Website DNS resolution failed") return "DNS_FAILURE";
+  if (error.message === "Website request timed out") return "NETWORK_TIMEOUT";
+  if (error.message === "Website response is too large") return "RESPONSE_TOO_LARGE";
+  if (error.message === "Too many redirects") return "REDIRECT_LIMIT";
+  return "NETWORK_FAILURE";
 }
 
 async function taskForPage(job: ClaimedCrawlJob, task: { id: string; url: string; depth: number }, origin: string, maxPageTasks: number, pagesCrawled: number, robotsRules: RobotsRule[], budget: BatchBudget) {
@@ -52,18 +64,51 @@ async function taskForPage(job: ClaimedCrawlJob, task: { id: string; url: string
     allowUrl: (target) => isAllowedByCrawlRobots(robotsRules, target),
   });
   let extracted = extractHtmlContent(fetched.body, fetched.url.toString());
+  let discoveryHtml = fetched.body;
   const rendering = getRenderingConfig();
   let renderer: BrowserRenderer | undefined;
-  if (!hasMeaningfulContent(extracted.text, config.minContentCharacters) && rendering.enabled) {
-    renderer = rendering.mode === "remote"
-      ? rendering.endpoint ? new RemoteBrowserRenderer(rendering.endpoint) : undefined
-      : new LocalPlaywrightRenderer();
+  if (!hasMeaningfulContent(extracted.text, config.minContentCharacters) && rendering.enabled && pagesCrawled < rendering.maxPages) {
+    renderer = rendering.mode === "serverless" ? new ServerlessPlaywrightRenderer() : new LocalPlaywrightRenderer();
     if (renderer) {
+      logIngestionProgress("ingestion_browser_render_started", { jobId: job.id, taskId: task.id, renderMode: rendering.mode });
       try {
-        const rendered = await renderer.render({ url: fetched.url.toString(), origin, timeoutMs: rendering.timeoutMs, maxResponseBytes: rendering.maxResponseBytes, settleMs: rendering.settleMs });
+        const rendered = await renderer.render({
+          url: fetched.url.toString(),
+          origin,
+          timeoutMs: rendering.timeoutMs,
+          maxResponseBytes: rendering.maxResponseBytes,
+          maxRequests: rendering.maxRequests,
+          maxTotalResponseBytes: rendering.maxTotalResponseBytes,
+          settleMs: rendering.settleMs,
+          deadlineAt: budget.deadlineAt,
+          signal: budget.signal,
+          allowUrl: (target) => isAllowedByCrawlRobots(robotsRules, target),
+        });
         extracted = extractHtmlContent(rendered.html, rendered.url);
+        discoveryHtml = rendered.html;
+        if (!hasMeaningfulContent(extracted.text, config.minContentCharacters))
+          throw new BrowserRenderError("Browser finished without rendering crawlable content");
+        logIngestionProgress("ingestion_browser_render_completed", {
+          jobId: job.id,
+          taskId: task.id,
+          renderMode: rendering.mode,
+          htmlBytes: Buffer.byteLength(rendered.html, "utf8"),
+          extractedCharacters: extracted.text.length,
+          outcome: "completed",
+        });
       } catch (error) {
-        console.warn(JSON.stringify({ event: "ingestion_rendering_fallback", reason: error instanceof Error ? error.name : "render_failed" }));
+        logIngestionProgress("ingestion_browser_render_failed", {
+          jobId: job.id,
+          taskId: task.id,
+          renderMode: rendering.mode,
+          outcome: error instanceof BrowserRenderBlockedError ? "blocked" : "failed",
+          errorName: error instanceof Error && /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(error.name) ? error.name : "UnknownError",
+        });
+        if (error instanceof BrowserRenderBlockedError) {
+          await checkpointSkippedTask(job, task.id, error.message);
+          return { crawled: 0, found: 0 };
+        }
+        throw error;
       } finally {
         await renderer.close?.();
       }
@@ -74,9 +119,9 @@ async function taskForPage(job: ClaimedCrawlJob, task: { id: string; url: string
   if (task.depth < config.maxDepth) {
     const remainingPageSlots = Math.max(0, maxPageTasks - pagesCrawled);
     const knownPageTasks = await prisma.crawlTask.count({ where: { jobId: job.id, kind: "PAGE" } });
-    for (const link of discoverSameOriginLinks(fetched.body, fetched.url.toString(), origin, config.maxQueryParameters).slice(0, Math.max(0, Math.min(remainingPageSlots, config.maxSitemapUrls - knownPageTasks))))
+    for (const link of discoverSameOriginLinks(discoveryHtml, fetched.url.toString(), origin, config.maxQueryParameters).slice(0, Math.max(0, Math.min(remainingPageSlots, config.maxSitemapUrls - knownPageTasks))))
       additions.push({ kind: "PAGE", url: link, depth: task.depth + 1 });
-    const $ = cheerio.load(fetched.body);
+    const $ = cheerio.load(discoveryHtml);
     const feedLinks = $("link[rel='alternate']").map((_, el) => $(el).attr("href") || "").get()
       .map((href) => normalizeUrl(href, fetched.url.toString(), config.maxQueryParameters))
       .filter((value): value is string => value !== null)
@@ -92,6 +137,13 @@ async function taskForPage(job: ClaimedCrawlJob, task: { id: string; url: string
     });
   }
   await checkpointCompletedTask(job, task.id, additions, { crawled: 1, found: meaningful ? 1 : 0 });
+  logIngestionProgress("ingestion_page_checkpoint_completed", {
+    jobId: job.id,
+    taskId: task.id,
+    discoveredPages: additions.filter((item) => item.kind === "PAGE").length,
+    chunksCreated: additions.filter((item) => item.kind === "CHUNK").length,
+    outcome: "completed",
+  });
   return { crawled: 1, found: meaningful ? 1 : 0 };
 }
 
@@ -162,6 +214,13 @@ async function taskForChunk(job: ClaimedCrawlJob, task: { id: string; url: strin
       // This separate tenant/job-scoped checkpoint closes the large window
       // between the provider response and the atomic Document/task commit.
       await checkpointChunkEmbedding(job, task.id, vectorFromProvider, embeddingProvider.model);
+      logIngestionProgress("ingestion_chunk_embedding_checkpointed", {
+        jobId: job.id,
+        taskId: task.id,
+        embeddingModel: embeddingProvider.model,
+        embeddingDimensions: 3072,
+        outcome: "completed",
+      });
       embedding = vectorFromProvider;
     }
     if (!budget.leaseIsActive()) throw new LostCrawlLeaseError("Crawl job lease is no longer owned");
@@ -170,6 +229,12 @@ async function taskForChunk(job: ClaimedCrawlJob, task: { id: string; url: strin
   }
   if (!budget.leaseIsActive()) throw new LostCrawlLeaseError("Crawl job lease is no longer owned");
   await checkpointChunkDocument(job, task.id, existing ? null : crypto.randomUUID(), input);
+  logIngestionProgress(existing ? "ingestion_chunk_document_deduplicated" : "ingestion_chunk_document_persisted", {
+    jobId: job.id,
+    taskId: task.id,
+    ...(input ? { embeddingModel: "gemini-embedding-001", embeddingDimensions: 3072 } : {}),
+    outcome: existing ? "deduplicated" : "completed",
+  });
 }
 
 export async function processCrawlJobBatch(job: ClaimedCrawlJob, budget: BatchBudget): Promise<IngestionBatchResult> {
@@ -211,6 +276,16 @@ export async function processCrawlJobBatch(job: ClaimedCrawlJob, budget: BatchBu
       else await taskForChunk(job, task, budget);
       workUnits++;
     } catch (error) {
+      logIngestionProgress("ingestion_task_failed", {
+        jobId: job.id,
+        taskId: task.id,
+        taskKind: task.kind,
+        outcome: "failed",
+        errorName: error instanceof Error && /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(error.name) ? error.name : "UnknownError",
+        failureCode: safeFailureCode(error),
+        ...(error instanceof SafeFetchError && error.status ? { httpStatus: error.status } : {}),
+        ...(error instanceof SafeFetchError && error.cause && typeof error.cause === "object" && "code" in error.cause && typeof error.cause.code === "string" && /^[A-Z][A-Z0-9_]{1,39}$/.test(error.cause.code) ? { networkCode: error.cause.code } : {}),
+      });
       if (error instanceof LostCrawlLeaseError) throw error;
       if (task.kind !== "CHUNK" && isPermanentPageError(error)) {
         await checkpointSkippedTask(job, task.id, error instanceof Error ? error.message : "Permanent website response");

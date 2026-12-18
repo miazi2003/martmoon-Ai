@@ -3,6 +3,7 @@ import { claimCrawlJob, heartbeatCrawlJob, recordCrawlJobFailure, recoverExpired
 import { processCrawlJobBatch, type IngestionBatchResult } from "./process-batch";
 import { releaseCrawlJobForContinuation } from "./checkpoint";
 import { WorkInterruptionError } from "./fetch-safe";
+import { AIProviderError } from "../ai/errors";
 
 const POLL_INTERVAL_MS = 2_000;
 const POLL_FAILURE_BACKOFF_BASE_MS = 5_000;
@@ -26,7 +27,7 @@ export function workerBatchConfigFromEnv(): Required<Pick<WorkerBatchOptions, "m
   };
 }
 
-export type WorkerBatchOptions = { maxJobs?: number; maxDurationMs?: number; maxWorkUnitsPerJob?: number; deadlineSafetyMs?: number; minJobBudgetMs?: number };
+export type WorkerBatchOptions = { maxJobs?: number; maxDurationMs?: number; maxWorkUnitsPerJob?: number; deadlineSafetyMs?: number; minJobBudgetMs?: number; onJobClaimed?: (jobId: string) => void };
 export type WorkerBatchResult = { claimed: number; completed: number; continued: number; retried: number; failed: number; lostLease: number; recovered: number; workUnits: number; durationMs: number };
 export type WorkerDependencies = {
   claim: typeof claimCrawlJob;
@@ -111,9 +112,19 @@ export async function processClaimedJob(job: ClaimedCrawlJob, deps: WorkerDepend
       const released = await deps.release(job);
       return { state: released ? "CONTINUED" as const : "LOST_LEASE" as const, workUnits: 0 };
     }
+    const errorName = error instanceof Error && /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(error.name) ? error.name : "UnknownError";
     const recorded = await deps.fail(job, error);
     if (!recorded) return { state: "LOST_LEASE" as const, workUnits: 0 };
     const terminal = error instanceof PermanentIngestionError || job.attempts + 1 >= job.maxAttempts || (error instanceof Error && error.message === "No crawlable content found");
+    console.error(JSON.stringify({
+      event: "ingestion_job_attempt_failed",
+      jobId: job.id,
+      errorName,
+      category: error instanceof AIProviderError ? "embedding_provider" : error instanceof PermanentIngestionError ? "permanent_ingestion" : "transient_ingestion",
+      outcome: terminal ? "failed" : "retry_scheduled",
+      nextAttempt: job.attempts + 1,
+      maxAttempts: job.maxAttempts,
+    }));
     return { state: terminal ? "FAILED" as const : "RETRIED" as const, workUnits: 0 };
   } finally {
     clearTimeout(deadlineTimer);
@@ -145,6 +156,7 @@ export async function processWorkerBatch(options: WorkerBatchOptions = {}, overr
     const job = await deps.claim();
     if (!job) break;
     result.claimed++;
+    options.onJobClaimed?.(job.id);
     const processed = await processClaimedJob(job, deps, { deadlineAt, safetyMs, maxWorkUnits, signal });
     result.workUnits += processed.workUnits;
     if (processed.state === "COMPLETED") result.completed++;
