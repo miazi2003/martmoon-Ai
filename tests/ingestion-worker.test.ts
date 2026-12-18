@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ClaimedCrawlJob } from "../lib/ingestion/jobs";
 import { PermanentIngestionError } from "../lib/ingestion/jobs";
-import { processClaimedJob, processWorkerBatch, runWorker, workerBatchConfigFromEnv, type WorkerDependencies } from "../lib/ingestion/worker";
+import { pollFailureDelayMs, processClaimedJob, processWorkerBatch, runWorker, workerBatchConfigFromEnv, type WorkerDependencies } from "../lib/ingestion/worker";
 
 const job: ClaimedCrawlJob = { id: "job", websiteId: "site", userId: "tenant", leaseToken: "lease", attempts: 1, maxAttempts: 5 };
 function dependencies(overrides: Partial<WorkerDependencies> = {}): WorkerDependencies {
@@ -94,6 +94,27 @@ describe("bounded ingestion worker", () => {
     await runWorker(controller.signal, deps);
     expect(claim).toHaveBeenCalledOnce();
     expect(process).toHaveBeenCalledOnce();
+  });
+
+  it("backs off with jitter after poll failures and caps the delay", async () => {
+    expect(pollFailureDelayMs(0, 0)).toBe(3_750);
+    expect(pollFailureDelayMs(0, 1)).toBe(6_250);
+    expect(pollFailureDelayMs(20, 1)).toBe(60_000);
+  });
+
+  it("waits before polling again after a transient database failure", async () => {
+    const controller = new AbortController();
+    const recoverExpired = vi.fn().mockRejectedValueOnce(Object.assign(new Error("database unavailable"), { code: "P1001" }));
+    const sleep = vi.fn(async (_ms: number, signal: AbortSignal) => { controller.abort(); expect(signal.aborted).toBe(true); });
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await runWorker(controller.signal, dependencies({ recoverExpired, sleep }));
+      expect(sleep).toHaveBeenCalledOnce();
+      expect(sleep.mock.calls[0][0]).toBeGreaterThanOrEqual(3_750);
+      expect(log).toHaveBeenCalledWith("Crawl worker poll failed; the next poll will retry", { errorName: "Error", errorCode: "P1001" });
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("aborts active network work at the deadline and releases continuation without failure", async () => {

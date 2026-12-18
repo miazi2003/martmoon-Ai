@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { logChatDiagnostic } from "../lib/observability/diagnostics";
+import { logChatDiagnostic, logEmbeddingDiagnostic } from "../lib/observability/diagnostics";
 
 describe("chat diagnostics", () => {
   it("logs only redacted structured provider diagnostics", () => {
@@ -26,6 +26,25 @@ describe("chat diagnostics", () => {
     });
     expect(record.errorMessage).not.toContain("secret");
     expect(record.errorMessage).not.toContain("private.test");
+    spy.mockRestore();
+  });
+
+  it("logs safe Gemini quota category data without provider error text", () => {
+    const error = Object.assign(new Error("private request data"), {
+      provider: "gemini",
+      status: 429,
+      safeCode: "HTTP_429",
+      category: "http",
+      providerStatus: "RESOURCE_EXHAUSTED",
+      quotaCategory: "tokens_per_minute",
+    });
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    logEmbeddingDiagnostic("job-1", "gemini-embedding-001", "embedding_request", error);
+
+    const record = JSON.parse(String(spy.mock.calls[0][0]));
+    expect(record).toMatchObject({ provider: "gemini", httpStatus: 429, providerStatus: "RESOURCE_EXHAUSTED", quotaCategory: "tokens_per_minute" });
+    expect(JSON.stringify(record)).not.toContain("private request data");
     spy.mockRestore();
   });
 });

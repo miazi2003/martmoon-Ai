@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AIProviderError } from "../lib/ai/errors";
 
 const { queryRaw, updateMany, websiteUpdateMany } = vi.hoisted(() => ({ queryRaw: vi.fn(), updateMany: vi.fn(), websiteUpdateMany: vi.fn() }));
 vi.mock("../lib/db", () => ({ prisma: { $queryRaw: queryRaw, crawlJob: { updateMany }, website: { updateMany: websiteUpdateMany } } }));
@@ -30,12 +31,33 @@ describe("durable ingestion job coordination", () => {
     updateMany.mockResolvedValue({ count: 1 });
     const job = { id: "j", websiteId: "s", userId: "u", leaseToken: "t", attempts: 2, maxAttempts: 5 };
     const now = new Date("2026-12-17T00:00:00Z");
-    await recordCrawlJobFailure(job, new Error("temporary"), now);
-    expect(updateMany.mock.calls[0][0].data).toMatchObject({ status: "QUEUED", attempts: 3, nextRetryAt: new Date(now.getTime() + retryDelayMs(3)), leaseToken: null });
+    await recordCrawlJobFailure(job, new Error("temporary"), now, 0.5);
+    expect(updateMany.mock.calls[0][0].data).toMatchObject({ status: "QUEUED", attempts: 3, nextRetryAt: new Date(now.getTime() + retryDelayMs(3, 0.5)), leaseToken: null });
     await recordCrawlJobFailure({ ...job, attempts: 4 }, new Error("last attempt"), now);
     expect(updateMany.mock.calls[1][0].data).toMatchObject({ status: "FAILED", attempts: 5, completedAt: now, nextRetryAt: null });
     expect(websiteUpdateMany).toHaveBeenCalledOnce();
-    expect(retryDelayMs(100)).toBe(5 * 60_000);
+    expect(retryDelayMs(100)).toBeLessThanOrEqual(5 * 60_000);
+    expect(retryDelayMs(100)).toBeGreaterThanOrEqual(5 * 60_000 * 0.75);
+  });
+
+  it("honors Gemini retry hints and never immediately requeues a rate-limited job", async () => {
+    updateMany.mockResolvedValue({ count: 1 });
+    const error = new AIProviderError("AI provider request failed with status 429", "gemini", 429);
+    error.retryAfterMs = 120_000;
+    const now = new Date("2026-12-17T00:00:00Z");
+
+    await recordCrawlJobFailure(
+      { id: "j", websiteId: "s", userId: "u", leaseToken: "t", attempts: 2, maxAttempts: 5 },
+      error,
+      now,
+      0,
+    );
+
+    expect(updateMany.mock.calls[0][0].data).toMatchObject({
+      status: "QUEUED",
+      nextRetryAt: new Date(now.getTime() + 120_000),
+      errorMessage: "Embedding provider unavailable; retry scheduled.",
+    });
   });
 
   it("marks permanent failures terminal without retrying", async () => {

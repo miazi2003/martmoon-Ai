@@ -1,5 +1,6 @@
 import { Prisma } from "../../generated/prisma/client";
 import { prisma } from "../db";
+import { AIProviderError } from "../ai/errors";
 
 export type ClaimedCrawlJob = { id: string; websiteId: string; userId: string; leaseToken: string; attempts: number; maxAttempts: number };
 export class PermanentIngestionError extends Error {}
@@ -10,8 +11,10 @@ export const CRAWL_JOB_MAX_ATTEMPTS = 5;
 export const CRAWL_JOB_RETRY_BASE_MS = 5_000;
 export const CRAWL_JOB_RETRY_MAX_MS = 5 * 60_000;
 
-export function retryDelayMs(attempt: number) {
-  return Math.min(CRAWL_JOB_RETRY_MAX_MS, CRAWL_JOB_RETRY_BASE_MS * 2 ** Math.max(0, attempt - 1));
+export function retryDelayMs(attempt: number, random = Math.random()) {
+  const exponential = Math.min(CRAWL_JOB_RETRY_MAX_MS, CRAWL_JOB_RETRY_BASE_MS * 2 ** Math.max(0, attempt - 1));
+  const jitter = 0.75 + Math.max(0, Math.min(1, random)) * 0.5;
+  return Math.min(CRAWL_JOB_RETRY_MAX_MS, Math.floor(exponential * jitter));
 }
 
 /** A claim is a short atomic update. SKIP LOCKED coordinates overlapping workers. */
@@ -52,11 +55,11 @@ export async function heartbeatCrawlJob(job: ClaimedCrawlJob, now = new Date()) 
   return result.count === 1;
 }
 
-export async function recordCrawlJobFailure(job: ClaimedCrawlJob, error: unknown, now = new Date()) {
+export async function recordCrawlJobFailure(job: ClaimedCrawlJob, error: unknown, now = new Date(), random = Math.random()) {
   const rawMessage = error instanceof Error ? error.message : "";
   const errorMessage = rawMessage === "No crawlable content found"
     ? rawMessage
-    : rawMessage.includes("Embedding provider")
+    : error instanceof AIProviderError
       ? "Embedding provider unavailable; retry scheduled."
       : error instanceof PermanentIngestionError
         ? "Website ingestion cannot continue."
@@ -70,7 +73,10 @@ export async function recordCrawlJobFailure(job: ClaimedCrawlJob, error: unknown
       attempts: nextAttempt,
       errorMessage,
       completedAt: terminal ? now : null,
-      nextRetryAt: terminal ? null : new Date(now.getTime() + retryDelayMs(nextAttempt)),
+      nextRetryAt: terminal ? null : new Date(now.getTime() + Math.max(
+        retryDelayMs(nextAttempt, random),
+        error instanceof AIProviderError ? error.retryAfterMs ?? 0 : 0,
+      )),
       leaseToken: null,
       leaseExpiresAt: null,
       heartbeatAt: null,

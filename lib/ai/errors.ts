@@ -4,18 +4,23 @@ export class AIProviderError extends Error {
     public readonly provider: string,
     public readonly status?: number,
     options?: ErrorOptions,
-    metadata?: { providerCode?: number; providerStatus?: string },
+    metadata?: { providerCode?: number; providerStatus?: string; quotaCategory?: GeminiQuotaCategory },
   ) {
     super(message, options);
     this.name = "AIProviderError";
     this.providerCode = metadata?.providerCode;
     this.providerStatus = metadata?.providerStatus;
+    this.quotaCategory = metadata?.quotaCategory;
   }
   readonly providerCode?: number;
   readonly providerStatus?: string;
+  readonly quotaCategory?: GeminiQuotaCategory;
+  retryAfterMs?: number;
   category?: "timeout" | "network" | "http" | "invalid_response" | "validation";
   safeCode?: string;
 }
+
+export type GeminiQuotaCategory = "requests_per_minute" | "tokens_per_minute" | "requests_per_day" | "billing" | "other_quota" | "unknown";
 
 type ErrorLike = {
   code?: unknown;

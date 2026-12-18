@@ -39,7 +39,7 @@ export function logChatDiagnostic(
 }
 
 export function logEmbeddingDiagnostic(jobId: string, model: string, stage: string, error: unknown): void {
-  const value = error as { provider?: unknown; status?: unknown; safeCode?: unknown; category?: unknown };
+  const value = error as { provider?: unknown; status?: unknown; safeCode?: unknown; category?: unknown; providerStatus?: unknown; quotaCategory?: unknown };
   console.error(JSON.stringify({
     event: "embedding_diagnostic",
     jobId,
@@ -48,6 +48,8 @@ export function logEmbeddingDiagnostic(jobId: string, model: string, stage: stri
     stage,
     category: typeof value?.category === "string" ? value.category : "unexpected",
     ...(typeof value?.status === "number" ? { httpStatus: value.status } : {}),
+    ...(typeof value?.providerStatus === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(value.providerStatus) ? { providerStatus: value.providerStatus } : {}),
+    ...(typeof value?.quotaCategory === "string" && ["requests_per_minute", "tokens_per_minute", "requests_per_day", "billing", "other_quota", "unknown"].includes(value.quotaCategory) ? { quotaCategory: value.quotaCategory } : {}),
     code: typeof value?.safeCode === "string" ? value.safeCode : "UNEXPECTED_ERROR",
   }));
 }

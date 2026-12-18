@@ -5,6 +5,8 @@ import { releaseCrawlJobForContinuation } from "./checkpoint";
 import { WorkInterruptionError } from "./fetch-safe";
 
 const POLL_INTERVAL_MS = 2_000;
+const POLL_FAILURE_BACKOFF_BASE_MS = 5_000;
+const POLL_FAILURE_BACKOFF_MAX_MS = 60_000;
 const LEASE_HEARTBEAT_MS = Math.floor(CRAWL_JOB_LEASE_MS / 3);
 const DEFAULT_JOB_BUDGET_MS = 40_000;
 const DEADLINE_SAFETY_MS = 5_000;
@@ -36,6 +38,22 @@ export type WorkerDependencies = {
   sleep: (ms: number, signal: AbortSignal) => Promise<void>;
   now: () => number;
 };
+
+export function pollFailureDelayMs(failureStreak: number, random = Math.random()): number {
+  const exponent = Math.max(0, Math.min(30, Math.floor(failureStreak)));
+  const cap = Math.min(POLL_FAILURE_BACKOFF_MAX_MS, POLL_FAILURE_BACKOFF_BASE_MS * 2 ** exponent);
+  const jitter = 0.75 + Math.max(0, Math.min(1, random)) * 0.5;
+  return Math.min(POLL_FAILURE_BACKOFF_MAX_MS, Math.floor(cap * jitter));
+}
+
+function safePollError(error: unknown) {
+  if (!error || typeof error !== "object") return { errorName: "UnknownError" };
+  const value = error as { name?: unknown; code?: unknown; meta?: { code?: unknown; driverAdapterError?: { cause?: { code?: unknown } } } };
+  const errorName = typeof value.name === "string" && /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(value.name) ? value.name : "UnknownError";
+  const code = [value.code, value.meta?.code, value.meta?.driverAdapterError?.cause?.code]
+    .find((item): item is string => typeof item === "string" && /^[A-Za-z0-9_]{1,32}$/.test(item));
+  return { errorName, ...(code ? { errorCode: code } : {}) };
+}
 
 const sleep = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) => {
   if (signal.aborted) return resolve();
@@ -141,13 +159,15 @@ export async function processWorkerBatch(options: WorkerBatchOptions = {}, overr
 
 export async function runWorker(signal: AbortSignal, overrides: Partial<WorkerDependencies> = {}) {
   const deps = { ...defaults, ...overrides };
+  let failureStreak = 0;
   while (!signal.aborted) {
     try {
       const batch = await processWorkerBatch(workerBatchConfigFromEnv(), deps, signal);
+      failureStreak = 0;
       if (!batch.claimed && !signal.aborted) await deps.sleep(POLL_INTERVAL_MS, signal);
-    } catch {
-      console.error("Crawl worker poll failed; the next poll will retry");
-      if (!signal.aborted) await deps.sleep(POLL_INTERVAL_MS, signal);
+    } catch (error) {
+      console.error("Crawl worker poll failed; the next poll will retry", safePollError(error));
+      if (!signal.aborted) await deps.sleep(pollFailureDelayMs(failureStreak++), signal);
     }
   }
 }

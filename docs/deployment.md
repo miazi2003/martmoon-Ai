@@ -38,8 +38,8 @@ placeholders only.
 
 | Variable | Requirement |
 | --- | --- |
-| `DATABASE_URL` | Required at runtime. Neon pooled PostgreSQL URL with TLS. Used by the Next.js Prisma adapter. |
-| `DIRECT_URL` | Required for Prisma CLI migration commands. Neon direct, non-pooled URL with TLS. `prisma7.config.ts` uses this value. |
+| `DATABASE_URL` | Required at runtime. Prisma Postgres pooled PostgreSQL URL with `sslmode=verify-full`. Used by the Next.js Prisma adapter. |
+| `DIRECT_URL` | Required for Prisma CLI migration commands. Prisma Postgres direct, non-pooled URL with `sslmode=verify-full`. `prisma7.config.ts` uses this value. |
 | `SESSION_SECRET` | Required for dashboard sessions; use a unique random value of at least 32 characters. |
 | `WIDGET_TOKEN_SECRET` | Required for website-scoped widget tokens; use a different random value of at least 32 characters. |
 | `CRON_SECRET` | Required by the ingestion route; use an independent random value of at least 32 characters. Never put it in client code. |
