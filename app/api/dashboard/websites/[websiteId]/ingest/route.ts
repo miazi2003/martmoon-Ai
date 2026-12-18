@@ -1,7 +1,6 @@
-import { prisma } from "@/lib/db";
-import { getCurrentUser } from "@/lib/auth/session";
-import { ingestWebsite } from "@/lib/ingestion/ingest";
-import { sameOriginMutation } from "@/lib/security/same-origin";
+import { prisma } from "../../../../../../lib/db";
+import { getCurrentUser } from "../../../../../../lib/auth/session";
+import { sameOriginMutation } from "../../../../../../lib/security/same-origin";
 
 export async function POST(
   _request: Request,
@@ -20,6 +19,5 @@ export async function POST(
   const job = await prisma.crawlJob.create({
     data: { websiteId, status: "QUEUED" },
   });
-  void ingestWebsite(websiteId, user.id, job.id).catch(() => undefined);
   return Response.json({ jobId: job.id, status: job.status }, { status: 202 });
 }

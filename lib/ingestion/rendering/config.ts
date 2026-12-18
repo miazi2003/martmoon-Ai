@@ -16,7 +16,12 @@ function bounded(name: string, fallback: number, max: number) {
 export function getRenderingConfig(): RenderingConfig {
   const mode = process.env.INGESTION_RENDERING_MODE?.trim().toLowerCase();
   return {
-    enabled: process.env.INGESTION_RENDERING_ENABLED === "true",
+    // Local Chromium is available only as an explicit development opt-in.
+    // Production rendering requires a separately secured renderer service.
+    enabled:
+      process.env.NODE_ENV !== "production" &&
+      process.env.VERCEL !== "1" &&
+      process.env.INGESTION_RENDERING_ENABLED === "true",
     mode: mode === "remote" ? "remote" : "local",
     endpoint: process.env.INGESTION_RENDERING_ENDPOINT?.trim() || undefined,
     timeoutMs: bounded("INGESTION_RENDER_TIMEOUT_MS", 15_000, 120_000),

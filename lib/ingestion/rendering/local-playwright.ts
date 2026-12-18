@@ -29,6 +29,8 @@ export async function waitForDomStability(page: Page, settleMs: number, now = ()
 
 export class LocalPlaywrightRenderer implements BrowserRenderer {
   async render(request: BrowserRenderRequest): Promise<BrowserRenderResult> {
+    if (process.env.NODE_ENV === "production" || process.env.VERCEL === "1")
+      throw new Error("Local Playwright rendering is disabled in production");
     const initial = await resolveSafeUrl(request.url, request.origin);
     let browser: Browser | undefined;
     let context: BrowserContext | undefined;

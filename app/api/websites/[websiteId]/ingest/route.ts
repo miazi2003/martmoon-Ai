@@ -1,7 +1,6 @@
 import { z } from "zod";
-import { prisma } from "@/lib/db";
-import { authenticateApiKey } from "@/lib/security/api-key";
-import { ingestWebsite } from "@/lib/ingestion/ingest";
+import { prisma } from "../../../../../lib/db";
+import { authenticateApiKey } from "../../../../../lib/security/api-key";
 
 const bodySchema = z.object({}).optional();
 
@@ -28,6 +27,5 @@ export async function POST(
   const job = await prisma.crawlJob.create({
     data: { websiteId, status: "QUEUED" },
   });
-  void ingestWebsite(websiteId, auth.userId, job.id).catch(() => undefined);
   return Response.json({ jobId: job.id, status: job.status }, { status: 202 });
 }

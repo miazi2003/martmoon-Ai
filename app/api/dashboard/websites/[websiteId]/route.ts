@@ -6,7 +6,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ web
   const user = await getCurrentUser();
   if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
   const { websiteId } = await params;
-  const website = await prisma.website.findFirst({ where: { id: websiteId, userId: user.id }, include: { _count: { select: { documents: true, conversations: true } }, crawlJobs: { orderBy: { createdAt: "desc" }, take: 5 } } });
+  const website = await prisma.website.findFirst({ where: { id: websiteId, userId: user.id }, include: { _count: { select: { documents: true, conversations: true } }, crawlJobs: { orderBy: { createdAt: "desc" }, take: 5, select: { id: true, status: true, attempts: true, maxAttempts: true, startedAt: true, completedAt: true, pagesFound: true, pagesCrawled: true, errorMessage: true, createdAt: true, updatedAt: true } } } });
   if (!website) return Response.json({ error: "Website not found" }, { status: 404 });
   return Response.json({ id: website.id, name: website.name, url: website.url, status: website.status, lastCrawledAt: website.lastCrawledAt, counts: website._count, crawlJobs: website.crawlJobs }, { headers: { "Cache-Control": "no-store" } });
 }

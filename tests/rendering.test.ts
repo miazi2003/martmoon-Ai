@@ -4,6 +4,8 @@ const { launch, resolveSafeUrl } = vi.hoisted(() => ({
   launch: vi.fn(),
   resolveSafeUrl: vi.fn(),
 }));
+const mutableEnv = process.env as Record<string, string | undefined>;
+const originalNodeEnv = mutableEnv.NODE_ENV;
 vi.mock("playwright", () => ({ chromium: { launch } }));
 vi.mock("../lib/ingestion/url-safety", () => ({ resolveSafeUrl }));
 
@@ -15,6 +17,9 @@ describe("rendering configuration", () => {
     delete process.env.INGESTION_RENDERING_ENABLED;
     delete process.env.INGESTION_RENDERING_MODE;
     delete process.env.INGESTION_RENDERING_ENDPOINT;
+    delete process.env.VERCEL;
+    if (originalNodeEnv === undefined) delete mutableEnv.NODE_ENV;
+    else mutableEnv.NODE_ENV = originalNodeEnv;
   });
 
   it("is disabled by default", () => {
@@ -22,10 +27,23 @@ describe("rendering configuration", () => {
     expect(getRenderingConfig()).toMatchObject({ enabled: false, mode: "local", timeoutMs: 15000, settleMs: 1500 });
   });
 
-  it("supports opt-in remote configuration without inventing an endpoint", () => {
+  it("allows explicit local rendering opt-in in development", () => {
+    mutableEnv.NODE_ENV = "development";
     process.env.INGESTION_RENDERING_ENABLED = "true";
-    process.env.INGESTION_RENDERING_MODE = "remote";
-    expect(getRenderingConfig()).toMatchObject({ enabled: true, mode: "remote", endpoint: undefined });
+    expect(getRenderingConfig().enabled).toBe(true);
+  });
+
+  it("keeps rendering disabled in production regardless of opt-in", () => {
+    mutableEnv.NODE_ENV = "production";
+    process.env.INGESTION_RENDERING_ENABLED = "true";
+    expect(getRenderingConfig().enabled).toBe(false);
+  });
+
+  it("keeps rendering disabled in Vercel even if the opt-in flag is set", () => {
+    mutableEnv.NODE_ENV = "development";
+    process.env.VERCEL = "1";
+    process.env.INGESTION_RENDERING_ENABLED = "true";
+    expect(getRenderingConfig().enabled).toBe(false);
   });
 });
 
@@ -33,6 +51,25 @@ describe("local renderer safety and cleanup", () => {
   afterEach(() => {
     launch.mockReset();
     resolveSafeUrl.mockReset();
+  });
+
+  it("refuses to launch Chromium in production even when called directly", async () => {
+    mutableEnv.NODE_ENV = "production";
+    await expect(new LocalPlaywrightRenderer().render({ url: "https://example.com/", origin: "https://example.com", timeoutMs: 1000, maxResponseBytes: 1000, settleMs: 350 })).rejects.toThrow("disabled in production");
+    expect(resolveSafeUrl).not.toHaveBeenCalled();
+    expect(launch).not.toHaveBeenCalled();
+    if (originalNodeEnv === undefined) delete mutableEnv.NODE_ENV;
+    else mutableEnv.NODE_ENV = originalNodeEnv;
+  });
+
+  it("refuses to launch Chromium in a Vercel runtime even outside production mode", async () => {
+    mutableEnv.NODE_ENV = "development";
+    process.env.VERCEL = "1";
+    await expect(new LocalPlaywrightRenderer().render({ url: "https://example.com/", origin: "https://example.com", timeoutMs: 1000, maxResponseBytes: 1000, settleMs: 350 })).rejects.toThrow("disabled in production");
+    expect(launch).not.toHaveBeenCalled();
+    delete process.env.VERCEL;
+    if (originalNodeEnv === undefined) delete mutableEnv.NODE_ENV;
+    else mutableEnv.NODE_ENV = originalNodeEnv;
   });
 
   it("rejects unsafe initial URLs before launching a browser", async () => {

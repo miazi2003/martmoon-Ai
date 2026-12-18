@@ -135,6 +135,12 @@ model CrawlJob {
   id           String      @id @default(cuid())
   websiteId    String
   status       CrawlStatus @default(QUEUED)
+  attempts     Int         @default(0)
+  maxAttempts  Int         @default(5)
+  nextRetryAt  DateTime?
+  leaseToken   String?
+  leaseExpiresAt DateTime?
+  heartbeatAt  DateTime?
   startedAt    DateTime?
   completedAt  DateTime?
   pagesFound   Int         @default(0)
